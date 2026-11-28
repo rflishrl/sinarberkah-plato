@@ -1,133 +1,133 @@
-import { PUBLIC_MEDIA_PUBLIC_DOMAIN } from '$app/env/public';
+import { isValidMediaKey, deriveThumbKey } from "@/lib/media-key";
 
-export type MediaVariant = 'thumb' | 'full';
+export type MediaVariant = "thumb" | "full";
 
 export interface ResolveMediaOptions {
-	thumbUrl?: string | null | undefined;
-	variant?: MediaVariant;
-	fallback?: string;
-	mediaDomain?: string;
+  thumbUrl?: string | null | undefined;
+  variant?: MediaVariant;
+  fallback?: string;
+  mediaDomain?: string;
 }
 
 function readConfiguredDomain(explicitDomain?: string): string | undefined {
-	if (explicitDomain !== undefined) {
-		return explicitDomain.trim() || undefined;
-	}
-
-	const configured = PUBLIC_MEDIA_PUBLIC_DOMAIN?.trim();
-	return configured || undefined;
+  if (explicitDomain !== undefined) {
+    return explicitDomain.trim() || undefined;
+  }
+  const configured = (
+    process.env.NEXT_PUBLIC_R2_PUBLIC_URL ||
+    process.env.R2_PUBLIC_DOMAIN ||
+    ""
+  ).trim();
+  return configured || undefined;
 }
 
-/**
- * Mengembalikan origin ternormalisasi dari `PUBLIC_MEDIA_PUBLIC_DOMAIN`
- * (mis. `https://media-sb.example.com`), atau `null` jika belum diatur / tidak valid.
- */
 export function getConfiguredMediaOrigin(explicitDomain?: string): string | null {
-	const raw = readConfiguredDomain(explicitDomain);
-	if (!raw) return null;
-
-	try {
-		const parsed = new URL(raw);
-		if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-			return null;
-		}
-		return parsed.origin;
-	} catch {
-		return null;
-	}
+  const raw = readConfiguredDomain(explicitDomain);
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
 }
 
-function isLocalDevApiAsset(url: URL): boolean {
-	if (typeof process !== 'undefined' && process.env.NODE_ENV === 'production') {
-		return false;
-	}
-	return url.protocol === 'http:' && url.hostname === 'localhost' && url.port === '4000';
-}
-
-/**
- * Daftar host yang diizinkan untuk media:
- * - Aset statis lokal diawali `/` tunggal (bukan `//`)
- * - Host persis yang dikonfigurasi lewat `PUBLIC_MEDIA_PUBLIC_DOMAIN`
- * - Backend lokal (`http://localhost:4000/...`) di luar produksi
- */
 export function isAllowedMediaUrl(src: string, explicitDomain?: string): boolean {
-	const value = src.trim();
-	if (!value) return false;
+  const value = src.trim();
+  if (!value) return false;
 
-	if (value.startsWith('/')) {
-		return !value.startsWith('//');
-	}
+  if (value.startsWith("/")) {
+    return !value.startsWith("//");
+  }
 
-	let parsed: URL;
-	try {
-		parsed = new URL(value);
-	} catch {
-		return false;
-	}
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
 
-	const configuredOrigin = getConfiguredMediaOrigin(explicitDomain);
-	if (configuredOrigin && parsed.origin === configuredOrigin) {
-		return true;
-	}
+  const configuredOrigin = getConfiguredMediaOrigin(explicitDomain);
+  if (configuredOrigin && parsed.origin === configuredOrigin) {
+    return true;
+  }
 
-	return isLocalDevApiAsset(parsed);
+  return false;
 }
 
-/**
- * Menurunkan URL thumbnail `-thumb.webp` secara deterministik hanya untuk host R2
- * yang dikonfigurasi pada `PUBLIC_MEDIA_PUBLIC_DOMAIN`.
- */
 export function deriveThumbUrl(src: string, explicitDomain?: string): string {
-	const value = src.trim();
-	if (!value || value.startsWith('/')) return value;
+  const value = src.trim();
+  if (!value || value.startsWith("/")) return value;
 
-	let parsed: URL;
-	try {
-		parsed = new URL(value);
-	} catch {
-		return value;
-	}
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return value;
+  }
 
-	const configuredOrigin = getConfiguredMediaOrigin(explicitDomain);
-	if (!configuredOrigin || parsed.origin !== configuredOrigin) {
-		return value;
-	}
+  const configuredOrigin = getConfiguredMediaOrigin(explicitDomain);
+  if (!configuredOrigin || parsed.origin !== configuredOrigin) {
+    return value;
+  }
 
-	const lowerPath = parsed.pathname.toLowerCase();
-	if (!lowerPath.endsWith('.webp') || lowerPath.endsWith('-thumb.webp')) {
-		return value;
-	}
+  const lowerPath = parsed.pathname.toLowerCase();
+  if (!lowerPath.endsWith(".webp") || lowerPath.endsWith("-thumb.webp")) {
+    return value;
+  }
 
-	parsed.pathname = `${parsed.pathname.slice(0, -'.webp'.length)}-thumb.webp`;
-	return parsed.toString();
+  parsed.pathname = `${parsed.pathname.slice(0, -".webp".length)}-thumb.webp`;
+  return parsed.toString();
 }
 
-/**
- * Menentukan URL media aman untuk `<img>` (`thumb` untuk kartu/grid/galeri,
- * `full` untuk hero/detail/og:image). Host lain ditolak ke `fallback`.
- */
-export function resolveMediaUrl(
-	src: string | null | undefined,
-	options: ResolveMediaOptions = {}
+export function keyToPublicUrl(
+  keyOrUrl: string,
+  variant: MediaVariant = "full",
+  explicitDomain?: string
 ): string {
-	const { thumbUrl, variant = 'full', fallback = '', mediaDomain } = options;
+  const value = keyOrUrl.trim();
+  if (!value) return "";
+  if (value.startsWith("/") || /^https?:\/\//i.test(value)) {
+    return variant === "thumb" ? deriveThumbUrl(value, explicitDomain) : value;
+  }
+  if (!isValidMediaKey(value)) return "";
+  const domain = readConfiguredDomain(explicitDomain)?.replace(/\/+$/, "");
+  if (!domain) return "";
+  const finalKey = variant === "thumb" ? deriveThumbKey(value) : value;
+  return `${domain}/${finalKey}`;
+}
 
-	if (variant === 'thumb' && thumbUrl) {
-		const trimmedThumb = thumbUrl.trim();
-		if (isAllowedMediaUrl(trimmedThumb, mediaDomain)) {
-			return trimmedThumb;
-		}
-	}
+export function resolveMediaUrl(
+  src: string | null | undefined,
+  options: ResolveMediaOptions = {}
+): string {
+  const { thumbUrl, variant = "full", fallback = "", mediaDomain } = options;
 
-	if (!src) return fallback;
-	const trimmed = src.trim();
-	if (!isAllowedMediaUrl(trimmed, mediaDomain)) {
-		return fallback;
-	}
+  if (variant === "thumb" && thumbUrl) {
+    const trimmedThumb = thumbUrl.trim();
+    if (isAllowedMediaUrl(trimmedThumb, mediaDomain)) {
+      return trimmedThumb;
+    }
+  }
 
-	if (variant === 'thumb') {
-		return deriveThumbUrl(trimmed, mediaDomain);
-	}
+  if (!src) return fallback;
+  const trimmed = src.trim();
 
-	return trimmed;
+  if (isValidMediaKey(trimmed)) {
+    const resolved = keyToPublicUrl(trimmed, variant, mediaDomain);
+    return resolved || fallback;
+  }
+
+  if (!isAllowedMediaUrl(trimmed, mediaDomain)) {
+    return fallback;
+  }
+
+  if (variant === "thumb") {
+    return deriveThumbUrl(trimmed, mediaDomain);
+  }
+
+  return trimmed;
 }

@@ -53,3 +53,6 @@ anti-slop/
 .legacy/
 test-results/
 playwright-report/
+
+# zed editor
+.zed/

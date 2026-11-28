@@ -1,8 +1,11 @@
 {
-	"$schema": "https://openapi.vercel.sh/vercel.json",
-	"regions": ["sin1"],
-	"redirects": [
-		{ "source": "/cart", "destination": "/products", "permanent": true },
-		{ "source": "/produk", "destination": "/products", "permanent": true }
-	]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "redirects": [
+    { "source": "/cart", "destination": "/products", "permanent": true },
+    { "source": "/produk", "destination": "/products", "permanent": true }
+  ],
+  "crons": [
+    { "path": "/api/cron/cleanup-media", "schedule": "0 19 * * *" }
+  ]
 }

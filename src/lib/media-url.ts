@@ -9,6 +9,8 @@ export interface ResolveMediaOptions {
   mediaDomain?: string;
 }
 
+const DEFAULT_R2_PUBLIC_URL = "https://media-sb.raflisahrul.my.id";
+
 function readConfiguredDomain(explicitDomain?: string): string | undefined {
   if (explicitDomain !== undefined) {
     return explicitDomain.trim() || undefined;
@@ -16,7 +18,8 @@ function readConfiguredDomain(explicitDomain?: string): string | undefined {
   const configured = (
     process.env.NEXT_PUBLIC_R2_PUBLIC_URL ||
     process.env.R2_PUBLIC_DOMAIN ||
-    ""
+    process.env.PUBLIC_MEDIA_PUBLIC_DOMAIN ||
+    DEFAULT_R2_PUBLIC_URL
   ).trim();
   return configured || undefined;
 }

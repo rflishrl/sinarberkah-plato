@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 
 import { EmptyState } from "@/components/public/empty-state";
 import { JsonLd } from "@/components/public/json-ld";
@@ -59,9 +58,7 @@ export default async function ProductsPage() {
         {products.length === 0 ? (
           <EmptyState message="Belum ada produk." />
         ) : (
-          <Suspense fallback={null}>
-            <ProductGrid products={products} />
-          </Suspense>
+          <ProductGrid products={products} />
         )}
       </section>
     </>

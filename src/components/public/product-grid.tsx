@@ -1,7 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useSyncExternalStore } from "react";
 
 import { BrandIcon } from "@/components/public/brand-icons";
 import { EmptyState } from "@/components/public/empty-state";
@@ -11,6 +10,15 @@ import { formatRupiah } from "@/lib/format";
 import type { ProductItem } from "@/lib/queries";
 import { whatsappLink } from "@/lib/whatsapp";
 
+function subscribeUrlQuery(callback: () => void) {
+  window.addEventListener("popstate", callback);
+  return () => window.removeEventListener("popstate", callback);
+}
+
+function getUrlQuerySnapshot(): string {
+  return (new URLSearchParams(window.location.search).get("q") ?? "").slice(0, 100);
+}
+
 export function ProductGrid({
   products,
   initialQuery = "",
@@ -19,10 +27,10 @@ export function ProductGrid({
   initialQuery?: string;
 }) {
   const inputId = useId();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const [query, setQuery] = useState(
-    () => (searchParams.get("q") ?? initialQuery).slice(0, 100)
+  const query = useSyncExternalStore(
+    subscribeUrlQuery,
+    getUrlQuerySnapshot,
+    () => initialQuery.slice(0, 100)
   );
 
   const visible = useMemo(() => {
@@ -37,15 +45,14 @@ export function ProductGrid({
 
   function handleChange(nextValue: string) {
     const clipped = nextValue.slice(0, 100);
-    setQuery(clipped);
-    const params = new URLSearchParams(searchParams.toString());
+    const url = new URL(window.location.href);
     if (clipped.trim()) {
-      params.set("q", clipped.trim());
+      url.searchParams.set("q", clipped);
     } else {
-      params.delete("q");
+      url.searchParams.delete("q");
     }
-    const qs = params.toString();
-    router.replace(qs ? `/products?${qs}` : "/products", { scroll: false });
+    window.history.replaceState(null, "", url.pathname + url.search);
+    window.dispatchEvent(new PopStateEvent("popstate"));
   }
 
   return (

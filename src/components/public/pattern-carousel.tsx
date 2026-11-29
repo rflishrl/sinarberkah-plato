@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Pause, Play } from "lucide-react";
 
 import { BrandIcon } from "@/components/public/brand-icons";
 import { MediaImage } from "@/components/public/media-image";
@@ -17,7 +16,6 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
   const lastSettledRef = useRef(0);
   const programmaticTargetRef = useRef<number | null>(null);
   const [index, setIndex] = useState(0);
-  const [pausedByUser, setPausedByUser] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
@@ -27,7 +25,7 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
   const total = slides.length;
   const interacting = hovered || focused;
   const canAutoplay = isDesktop && !prefersReducedMotion && total > 1;
-  const isPlaying = canAutoplay && !pausedByUser && !interacting;
+  const isPlaying = canAutoplay && !interacting;
 
   useEffect(() => {
     const mqDesktop = window.matchMedia("(min-width: 1024px) and (hover: hover)");
@@ -225,21 +223,6 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
       </p>
 
       <div className="relative mx-auto mt-3 flex w-full max-w-[695px] flex-wrap items-center justify-center gap-1">
-        {canAutoplay ? (
-          <button
-            type="button"
-            onClick={() => setPausedByUser((prev) => !prev)}
-            aria-pressed={pausedByUser}
-            aria-label={pausedByUser ? "Putar otomatis galeri pola" : "Jeda putar otomatis galeri pola"}
-            className="inline-flex size-11 items-center justify-center rounded-full text-ink-muted transition-colors hover:text-brand motion-reduce:transition-none"
-          >
-            {pausedByUser ? (
-              <Play className="size-4" aria-hidden="true" />
-            ) : (
-              <Pause className="size-4" aria-hidden="true" />
-            )}
-          </button>
-        ) : null}
         {slides.map((slide, i) => (
           <button
             key={slide.id}

@@ -32,7 +32,8 @@ export function BannerSection({
           src={image}
           variant="full"
           alt=""
-          sizes="100vw"
+          width={1440}
+          height={420}
           className="object-cover object-right-bottom"
         />
       </div>

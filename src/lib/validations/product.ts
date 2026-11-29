@@ -6,7 +6,7 @@ const productFields = {
   name: requiredText("Nama produk", 120),
   category: optionalText("Kategori", 60),
   description: optionalText("Deskripsi", 2000),
-  price: z.coerce
+  price: z
     .number({ message: "Harga harus berupa angka." })
     .int("Harga harus bilangan bulat.")
     .min(0, "Harga tidak boleh negatif.")

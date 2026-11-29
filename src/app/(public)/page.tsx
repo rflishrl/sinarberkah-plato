@@ -25,6 +25,8 @@ export const metadata: Metadata = {
   },
 };
 
+const IS_BUILD_PHASE = process.env.NEXT_PHASE === "phase-production-build";
+
 async function PortfolioSection() {
   let items: Awaited<ReturnType<typeof listPublicGallery>>["items"] = [];
   try {
@@ -32,6 +34,7 @@ async function PortfolioSection() {
     items = res.items;
   } catch (error) {
     console.error("[home] gagal memuat portofolio:", error);
+    if (!IS_BUILD_PHASE) throw error;
   }
   return <PortfolioPreview items={items} />;
 }
@@ -43,6 +46,7 @@ async function PatternsSection() {
     items = res.items;
   } catch (error) {
     console.error("[home] gagal memuat galeri pola:", error);
+    if (!IS_BUILD_PHASE) throw error;
   }
   const slides = buildPatternSlides(items);
 

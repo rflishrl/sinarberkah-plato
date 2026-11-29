@@ -22,10 +22,17 @@ export function LoginForm() {
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next");
   const safeRedirect =
-    nextPath && nextPath.startsWith("/admin") ? nextPath : "/admin";
+    nextPath &&
+    (nextPath === "/admin" || nextPath.startsWith("/admin/")) &&
+    !nextPath.includes("..") &&
+    !nextPath.includes("\\")
+      ? nextPath
+      : "/admin";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [emailEdited, setEmailEdited] = useState(false);
+  const [passwordEdited, setPasswordEdited] = useState(false);
   const [website, setWebsite] = useState("");
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -40,22 +47,35 @@ export function LoginForm() {
 
   const alertRef = useRef<HTMLDivElement | null>(null);
 
+  function validateEmail(value: string): string | undefined {
+    const trimmed = value.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      return "Masukkan alamat email yang valid.";
+    }
+    return undefined;
+  }
+
+  function validatePassword(value: string): string | undefined {
+    if (!value) return "Password wajib diisi.";
+    return undefined;
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
 
     const nextErrors: typeof fieldErrors = {};
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      nextErrors.email = "Masukkan alamat email yang valid.";
-    }
-    if (!password) {
-      nextErrors.password = "Password wajib diisi.";
-    }
+    const emailErr = validateEmail(email);
+    const passwordErr = validatePassword(password);
+    if (emailErr) nextErrors.email = emailErr;
+    if (passwordErr) nextErrors.password = passwordErr;
     if (!turnstileToken) {
       nextErrors.turnstile = "Selesaikan verifikasi keamanan terlebih dahulu.";
     }
 
     if (Object.keys(nextErrors).length > 0) {
+      setEmailEdited(true);
+      setPasswordEdited(true);
       setFieldErrors(nextErrors);
       setServerError(null);
       if (nextErrors.email) {
@@ -143,7 +163,7 @@ export function LoginForm() {
               ref={alertRef}
               role="alert"
               tabIndex={-1}
-              className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive focus:outline-none"
+              className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive focus-visible:outline-2 focus-visible:outline-ring"
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <p>{serverError}</p>
@@ -159,12 +179,22 @@ export function LoginForm() {
                 id="login-email"
                 name="email"
                 type="email"
+                inputMode="email"
                 value={email}
                 onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (fieldErrors.email) {
+                  const next = e.target.value;
+                  setEmail(next);
+                  setEmailEdited(true);
+                  if (fieldErrors.email && !validateEmail(next)) {
                     setFieldErrors((prev) => ({ ...prev, email: undefined }));
                   }
+                }}
+                onBlur={() => {
+                  if (!emailEdited) return;
+                  setFieldErrors((prev) => ({
+                    ...prev,
+                    email: validateEmail(email),
+                  }));
                 }}
                 autoComplete="username"
                 autoCorrect="off"
@@ -174,7 +204,7 @@ export function LoginForm() {
                 required
                 aria-invalid={Boolean(fieldErrors.email)}
                 aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
-                className="h-11 text-base"
+                className="text-base"
               />
               {fieldErrors.email ? (
                 <p id="login-email-error" className="text-xs font-medium text-destructive">
@@ -194,24 +224,33 @@ export function LoginForm() {
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => {
-                    setPassword(e.target.value);
-                    if (fieldErrors.password) {
+                    const next = e.target.value;
+                    setPassword(next);
+                    setPasswordEdited(true);
+                    if (fieldErrors.password && !validatePassword(next)) {
                       setFieldErrors((prev) => ({ ...prev, password: undefined }));
                     }
+                  }}
+                  onBlur={() => {
+                    if (!passwordEdited) return;
+                    setFieldErrors((prev) => ({
+                      ...prev,
+                      password: validatePassword(password),
+                    }));
                   }}
                   autoComplete="current-password"
                   enterKeyHint="done"
                   required
                   aria-invalid={Boolean(fieldErrors.password)}
                   aria-describedby={fieldErrors.password ? "login-password-error" : undefined}
-                  className="h-11 pr-11 text-base"
+                  className="pr-12 text-base"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                   aria-pressed={showPassword}
-                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="absolute top-1/2 right-1 flex size-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   {showPassword ? (
                     <EyeOff className="size-4" aria-hidden="true" />
@@ -240,7 +279,7 @@ export function LoginForm() {
               }}
             />
             {fieldErrors.turnstile ? (
-              <p className="mt-1 text-xs font-medium text-destructive">
+              <p role="alert" className="mt-1 text-xs font-medium text-destructive">
                 {fieldErrors.turnstile}
               </p>
             ) : null}
@@ -249,7 +288,7 @@ export function LoginForm() {
           <Button
             type="submit"
             size="lg"
-            className="h-11 w-full bg-brand text-white hover:bg-brand-hover"
+            className="min-h-12 w-full bg-brand text-white hover:bg-brand-hover"
             disabled={busy}
           >
             {busy ? (

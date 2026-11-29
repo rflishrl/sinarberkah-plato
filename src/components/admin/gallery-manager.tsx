@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import { Controller, useForm } from "react-hook-form";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
 
 import {
   createGalleryItemAction,
@@ -100,9 +101,24 @@ export function GalleryManager({
   const [editing, setEditing] = useState<GalleryItem | null>(null);
   const [deleting, setDeleting] = useState<GalleryItem | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  const validationSchema = useMemo(
+    () =>
+      editing?.imageUrl
+        ? galleryCreateSchema.extend({
+            imageUrl: z.union([
+              z.literal(editing.imageUrl),
+              galleryCreateSchema.shape.imageUrl,
+            ]),
+          })
+        : galleryCreateSchema,
+    [editing]
+  );
 
   const form = useForm<GalleryFormValues>({
-    resolver: zodResolver(galleryCreateSchema),
+    resolver: zodResolver(validationSchema),
+    mode: "onTouched",
     defaultValues: {
       title: "",
       type: "",
@@ -129,36 +145,50 @@ export function GalleryManager({
   }
 
   async function onSubmit(values: GalleryFormValues) {
-    const result = editing
-      ? await updateGalleryItemAction(kind, editing.id, values)
-      : await createGalleryItemAction(kind, values);
+    if (uploadingImage) return;
+    try {
+      const payload: Partial<GalleryFormValues> = { ...values };
+      if (editing && values.imageUrl === editing.imageUrl) {
+        delete payload.imageUrl;
+      }
+      const result = editing
+        ? await updateGalleryItemAction(kind, editing.id, payload)
+        : await createGalleryItemAction(kind, values);
 
-    if (!result.ok) {
-      toast.error(result.error);
-      return;
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+
+      toast.success(
+        editing
+          ? `Data ${copy.singular} berhasil diperbarui.`
+          : `Data ${copy.singular} baru berhasil ditambahkan.`
+      );
+      setSheetOpen(false);
+      router.refresh();
+    } catch {
+      toast.error("Gagal menghubungi server. Coba lagi.");
     }
-
-    toast.success(
-      editing
-        ? `Data ${copy.singular} berhasil diperbarui.`
-        : `Data ${copy.singular} baru berhasil ditambahkan.`
-    );
-    setSheetOpen(false);
-    router.refresh();
   }
 
   async function confirmDelete() {
     if (!deleting || busyDelete) return;
     setBusyDelete(true);
-    const result = await deleteGalleryItemAction(kind, deleting.id);
-    setBusyDelete(false);
-    if (!result.ok) {
-      toast.error(result.error);
-      return;
+    try {
+      const result = await deleteGalleryItemAction(kind, deleting.id);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`Data ${copy.singular} dan foto terkait berhasil dihapus.`);
+      setDeleting(null);
+      router.refresh();
+    } catch {
+      toast.error(`Gagal menghapus data ${copy.singular}. Coba lagi.`);
+    } finally {
+      setBusyDelete(false);
     }
-    toast.success(`Data ${copy.singular} dan foto terkait berhasil dihapus.`);
-    setDeleting(null);
-    router.refresh();
   }
 
   const columns: LegacyColumnDef<GalleryItem, unknown>[] = [
@@ -175,6 +205,8 @@ export function GalleryManager({
                 <img
                   src={item.thumbUrl}
                   alt={item.title}
+                  width={44}
+                  height={44}
                   loading="lazy"
                   className="size-full object-cover"
                 />
@@ -261,6 +293,7 @@ export function GalleryManager({
       <DataTable
         columns={columns}
         data={items}
+        caption={copy.heading}
         searchPlaceholder={`Cari judul atau ${copy.typeLabel.toLowerCase()}...`}
         emptyMessage={`Belum ada data ${copy.singular}.`}
       />
@@ -288,9 +321,10 @@ export function GalleryManager({
                 {...form.register("title")}
                 placeholder={copy.titleHint}
                 aria-invalid={Boolean(form.formState.errors.title)}
+                aria-describedby={form.formState.errors.title ? "gallery-title-error" : undefined}
               />
               {form.formState.errors.title ? (
-                <p className="text-xs font-medium text-destructive">
+                <p id="gallery-title-error" className="text-xs font-medium text-destructive">
                   {form.formState.errors.title.message}
                 </p>
               ) : null}
@@ -306,9 +340,10 @@ export function GalleryManager({
                 {...form.register("type")}
                 placeholder={copy.typeHint}
                 aria-invalid={Boolean(form.formState.errors.type)}
+                aria-describedby={form.formState.errors.type ? "gallery-type-error" : undefined}
               />
               {form.formState.errors.type ? (
-                <p className="text-xs font-medium text-destructive">
+                <p id="gallery-type-error" className="text-xs font-medium text-destructive">
                   {form.formState.errors.type.message}
                 </p>
               ) : null}
@@ -322,9 +357,12 @@ export function GalleryManager({
                 {...form.register("description")}
                 placeholder="Detail singkat mengenai hasil pengerjaan atau motif..."
                 aria-invalid={Boolean(form.formState.errors.description)}
+                aria-describedby={
+                  form.formState.errors.description ? "gallery-description-error" : undefined
+                }
               />
               {form.formState.errors.description ? (
-                <p className="text-xs font-medium text-destructive">
+                <p id="gallery-description-error" className="text-xs font-medium text-destructive">
                   {form.formState.errors.description.message}
                 </p>
               ) : null}
@@ -337,6 +375,7 @@ export function GalleryManager({
                 <ImageDropzone
                   value={field.value ?? ""}
                   onChange={field.onChange}
+                  onBusyChange={setUploadingImage}
                   folder={copy.folder}
                   required
                   error={form.formState.errors.imageUrl?.message}
@@ -354,7 +393,7 @@ export function GalleryManager({
               </Button>
               <Button
                 type="submit"
-                disabled={form.formState.isSubmitting}
+                disabled={form.formState.isSubmitting || uploadingImage}
                 className="bg-brand text-white hover:bg-brand-hover"
               >
                 {form.formState.isSubmitting ? (
@@ -376,7 +415,7 @@ export function GalleryManager({
       <AlertDialog
         open={Boolean(deleting)}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open && !busyDelete) setDeleting(null);
         }}
       >
         <AlertDialogContent>
@@ -390,9 +429,12 @@ export function GalleryManager({
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busyDelete}>Batal</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => void confirmDelete()}
+              variant="destructive"
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
               disabled={busyDelete}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busyDelete ? "Menghapus..." : "Ya, Hapus"}
             </AlertDialogAction>

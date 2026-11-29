@@ -7,6 +7,7 @@ import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import { Controller, useForm } from "react-hook-form";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { z } from "zod";
 
 import {
   createProductAction,
@@ -60,9 +61,23 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
   const [editing, setEditing] = useState<ProductItem | null>(null);
   const [deleting, setDeleting] = useState<ProductItem | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  const validationSchema = useMemo(
+    () =>
+      editing?.imageUrl
+        ? productCreateSchema.extend({
+            imageUrl: z
+              .union([z.literal(editing.imageUrl), productCreateSchema.shape.imageUrl])
+              .default(""),
+          })
+        : productCreateSchema,
+    [editing]
+  );
 
   const form = useForm<ProductFormValues>({
-    resolver: zodResolver(productCreateSchema),
+    resolver: zodResolver(validationSchema),
+    mode: "onTouched",
     defaultValues: {
       name: "",
       category: "",
@@ -106,32 +121,48 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
   }
 
   async function onSubmit(values: ProductFormValues) {
-    const result = editing
-      ? await updateProductAction(editing.id, values)
-      : await createProductAction(values);
+    if (uploadingImage) return;
+    try {
+      const payload: Partial<ProductFormValues> = { ...values };
+      if (editing && values.imageUrl === editing.imageUrl) {
+        delete payload.imageUrl;
+      }
+      const result = editing
+        ? await updateProductAction(editing.id, payload)
+        : await createProductAction(values);
 
-    if (!result.ok) {
-      toast.error(result.error);
-      return;
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+
+      toast.success(
+        editing ? "Produk berhasil diperbarui." : "Produk baru berhasil ditambahkan."
+      );
+      setSheetOpen(false);
+      router.refresh();
+    } catch {
+      toast.error("Gagal menghubungi server. Coba lagi.");
     }
-
-    toast.success(editing ? "Produk berhasil diperbarui." : "Produk baru berhasil ditambahkan.");
-    setSheetOpen(false);
-    router.refresh();
   }
 
   async function confirmDelete() {
     if (!deleting || busyDelete) return;
     setBusyDelete(true);
-    const result = await deleteProductAction(deleting.id);
-    setBusyDelete(false);
-    if (!result.ok) {
-      toast.error(result.error);
-      return;
+    try {
+      const result = await deleteProductAction(deleting.id);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success("Produk dan foto terkait berhasil dihapus.");
+      setDeleting(null);
+      router.refresh();
+    } catch {
+      toast.error("Gagal menghapus produk. Coba lagi.");
+    } finally {
+      setBusyDelete(false);
     }
-    toast.success("Produk dan foto terkait berhasil dihapus.");
-    setDeleting(null);
-    router.refresh();
   }
 
   const columns: LegacyColumnDef<ProductItem, unknown>[] = [
@@ -148,6 +179,8 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
                 <img
                   src={item.thumbUrl}
                   alt={item.name}
+                  width={44}
+                  height={44}
                   loading="lazy"
                   className="size-full object-cover"
                 />
@@ -248,6 +281,7 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
       <DataTable
         columns={columns}
         data={filteredItems}
+        caption="Daftar katalog produk Sinar Berkah"
         searchPlaceholder="Cari nama atau kategori produk..."
         emptyMessage="Belum ada produk yang sesuai."
         toolbarExtra={
@@ -292,9 +326,10 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
                 {...form.register("name")}
                 placeholder="Contoh: Pagar Ornamen Motif Daun"
                 aria-invalid={Boolean(form.formState.errors.name)}
+                aria-describedby={form.formState.errors.name ? "product-name-error" : undefined}
               />
               {form.formState.errors.name ? (
-                <p className="text-xs font-medium text-destructive">
+                <p id="product-name-error" className="text-xs font-medium text-destructive">
                   {form.formState.errors.name.message}
                 </p>
               ) : null}
@@ -308,9 +343,12 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
                   {...form.register("category")}
                   placeholder="Contoh: Pagar, Sketsel"
                   aria-invalid={Boolean(form.formState.errors.category)}
+                  aria-describedby={
+                    form.formState.errors.category ? "product-category-error" : undefined
+                  }
                 />
                 {form.formState.errors.category ? (
-                  <p className="text-xs font-medium text-destructive">
+                  <p id="product-category-error" className="text-xs font-medium text-destructive">
                     {form.formState.errors.category.message}
                   </p>
                 ) : null}
@@ -323,13 +361,15 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
                 <Input
                   id="product-price"
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   step={1000}
                   {...form.register("price", { valueAsNumber: true })}
                   aria-invalid={Boolean(form.formState.errors.price)}
+                  aria-describedby={form.formState.errors.price ? "product-price-error" : undefined}
                 />
                 {form.formState.errors.price ? (
-                  <p className="text-xs font-medium text-destructive">
+                  <p id="product-price-error" className="text-xs font-medium text-destructive">
                     {form.formState.errors.price.message}
                   </p>
                 ) : null}
@@ -344,9 +384,12 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
                 {...form.register("description")}
                 placeholder="Spesifikasi bahan, ketebalan plat, ukuran, atau catatan finishing..."
                 aria-invalid={Boolean(form.formState.errors.description)}
+                aria-describedby={
+                  form.formState.errors.description ? "product-description-error" : undefined
+                }
               />
               {form.formState.errors.description ? (
-                <p className="text-xs font-medium text-destructive">
+                <p id="product-description-error" className="text-xs font-medium text-destructive">
                   {form.formState.errors.description.message}
                 </p>
               ) : null}
@@ -381,6 +424,7 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
                 <ImageDropzone
                   value={field.value ?? ""}
                   onChange={field.onChange}
+                  onBusyChange={setUploadingImage}
                   folder="products"
                   error={form.formState.errors.imageUrl?.message}
                 />
@@ -397,7 +441,7 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
               </Button>
               <Button
                 type="submit"
-                disabled={form.formState.isSubmitting}
+                disabled={form.formState.isSubmitting || uploadingImage}
                 className="bg-brand text-white hover:bg-brand-hover"
               >
                 {form.formState.isSubmitting ? (
@@ -419,7 +463,7 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
       <AlertDialog
         open={Boolean(deleting)}
         onOpenChange={(open) => {
-          if (!open) setDeleting(null);
+          if (!open && !busyDelete) setDeleting(null);
         }}
       >
         <AlertDialogContent>
@@ -433,9 +477,12 @@ export function ProductManager({ items }: { items: ProductItem[] }) {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busyDelete}>Batal</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => void confirmDelete()}
+              variant="destructive"
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
               disabled={busyDelete}
-              className="bg-destructive text-white hover:bg-destructive/90"
             >
               {busyDelete ? "Menghapus..." : "Ya, Hapus"}
             </AlertDialogAction>

@@ -18,8 +18,10 @@ import {
 } from "@/lib/r2";
 import {
   enforceR2BucketQuota,
+  FULL_MAX_BYTES,
   reserveMediaObject,
   runOrphanMediaCleanup,
+  THUMB_MAX_BYTES,
   type MediaCleanupResult,
 } from "@/lib/r2-limiter";
 import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
@@ -119,7 +121,8 @@ export async function confirmUploadAction(
   rawKey: string
 ): Promise<ActionResponse<{ key: string; url: string; thumbUrl: string }>> {
   try {
-    await requireAdminSession();
+    const session = await requireAdminSession();
+    await consumeRateLimit(RATE_LIMITS.upload, session.user.id);
     const parsed = confirmUploadSchema.safeParse({ key: rawKey });
     if (!parsed.success || !isValidMediaKey(parsed.data.key)) {
       throw new AppError("BAD_REQUEST", "Key media tidak valid.");
@@ -134,21 +137,56 @@ export async function confirmUploadAction(
     ]);
 
     if (!fullHead || !thumbHead) {
-      await deleteR2Objects([key, thumbKey]);
-      await db.delete(mediaObjects).where(eq(mediaObjects.key, key));
+      const deleteResult = await deleteR2Objects([key, thumbKey]);
+      const deletedSet = new Set(deleteResult.deleted);
+      if (deletedSet.has(key) && deletedSet.has(thumbKey)) {
+        await db.delete(mediaObjects).where(eq(mediaObjects.key, key));
+      }
       throw new AppError(
         "BAD_REQUEST",
         "File gambar tidak ditemukan di penyimpanan R2. Silakan unggah ulang."
       );
     }
 
-    await db
+    const fullMime = fullHead.contentType?.split(";")[0]?.trim().toLowerCase();
+    const thumbMime = thumbHead.contentType?.split(";")[0]?.trim().toLowerCase();
+    const validContentType =
+      (!fullMime || fullMime === "image/webp") &&
+      (!thumbMime || thumbMime === "image/webp");
+    const validSizes =
+      fullHead.contentLength > 0 &&
+      fullHead.contentLength <= FULL_MAX_BYTES &&
+      thumbHead.contentLength > 0 &&
+      thumbHead.contentLength <= THUMB_MAX_BYTES;
+
+    if (!validContentType || !validSizes) {
+      const deleteResult = await deleteR2Objects([key, thumbKey]);
+      const deletedSet = new Set(deleteResult.deleted);
+      if (deletedSet.has(key) && deletedSet.has(thumbKey)) {
+        await db.delete(mediaObjects).where(eq(mediaObjects.key, key));
+      }
+      throw new AppError(
+        "BAD_REQUEST",
+        "Format atau ukuran file R2 tidak sesuai kebijakan WebP."
+      );
+    }
+
+    const updated = await db
       .update(mediaObjects)
       .set({
         sizeBytes: fullHead.contentLength,
         thumbSizeBytes: thumbHead.contentLength,
       })
-      .where(eq(mediaObjects.key, key));
+      .where(eq(mediaObjects.key, key))
+      .returning({ key: mediaObjects.key });
+
+    if (updated.length === 0) {
+      await deleteR2Objects([key, thumbKey]);
+      throw new AppError(
+        "BAD_REQUEST",
+        "Reservasi unggahan sudah dibatalkan atau tidak ditemukan. Silakan unggah ulang."
+      );
+    }
 
     revalidatePath("/admin/storage");
     revalidatePath("/admin");
@@ -168,11 +206,15 @@ export async function confirmUploadAction(
 
 export async function abortUploadAction(rawKey: string): Promise<void> {
   try {
-    await requireAdminSession();
+    const session = await requireAdminSession();
+    await consumeRateLimit(RATE_LIMITS.adminMutation, session.user.id);
     if (!isValidMediaKey(rawKey)) return;
     const thumbKey = deriveThumbKey(rawKey);
-    await deleteR2Objects([rawKey, thumbKey]);
-    await db.delete(mediaObjects).where(eq(mediaObjects.key, rawKey));
+    const deleteResult = await deleteR2Objects([rawKey, thumbKey]);
+    const deletedSet = new Set(deleteResult.deleted);
+    if (deletedSet.has(rawKey) && deletedSet.has(thumbKey)) {
+      await db.delete(mediaObjects).where(eq(mediaObjects.key, rawKey));
+    }
   } catch (error) {
     console.warn("[upload] gagal membersihkan unggahan yang dibatalkan:", {
       rawKey,

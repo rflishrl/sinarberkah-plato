@@ -11,7 +11,7 @@ export type AppErrorCode =
   | "INTERNAL"
   | "UNAVAILABLE";
 
-export const STATUS_BY_CODE: Record<AppErrorCode, number> = {
+const STATUS_BY_CODE: Record<AppErrorCode, number> = {
   BAD_REQUEST: 400,
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,

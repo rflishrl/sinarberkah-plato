@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Pause, Play } from "lucide-react";
 
 import { BrandIcon } from "@/components/public/brand-icons";
 import { MediaImage } from "@/components/public/media-image";
@@ -11,14 +12,22 @@ const AUTOPLAY_INTERVAL_MS = 4000;
 
 export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
+  const lastSettledRef = useRef(0);
+  const programmaticTargetRef = useRef<number | null>(null);
   const [index, setIndex] = useState(0);
-  const [interacting, setInteracting] = useState(false);
+  const [pausedByUser, setPausedByUser] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
 
   const total = slides.length;
+  const interacting = hovered || focused;
   const canAutoplay = isDesktop && !prefersReducedMotion && total > 1;
-  const isPlaying = canAutoplay && !interacting;
+  const isPlaying = canAutoplay && !pausedByUser && !interacting;
 
   useEffect(() => {
     const mqDesktop = window.matchMedia("(min-width: 1024px) and (hover: hover)");
@@ -50,19 +59,81 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
     return () => window.clearInterval(timer);
   }, [isPlaying, total]);
 
+  const handleSettled = useCallback(() => {
+    const track = trackRef.current;
+    if (!track || track.clientWidth === 0) return;
+    programmaticTargetRef.current = null;
+    const settled = Math.round(track.scrollLeft / track.clientWidth);
+    if (settled !== lastSettledRef.current) {
+      lastSettledRef.current = settled;
+      setIndex(settled);
+      setAnnouncement(`Slide ${settled + 1} dari ${total}`);
+    }
+  }, [total]);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    if ("onscrollend" in HTMLElement.prototype) {
+      track.addEventListener("scrollend", handleSettled);
+      return () => track.removeEventListener("scrollend", handleSettled);
+    }
+    return undefined;
+  }, [handleSettled]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
+    };
+  }, []);
+
   function scrollToSlide(target: number) {
     const track = trackRef.current;
     if (!track) return;
+    programmaticTargetRef.current = target;
+    setIndex(target);
     track.scrollTo({
       left: target * track.clientWidth,
       behavior: prefersReducedMotion ? "auto" : "smooth",
     });
   }
 
+  function handleTrackKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (total <= 1) return;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      scrollToSlide((index - 1 + total) % total);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      scrollToSlide((index + 1) % total);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      scrollToSlide(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      scrollToSlide(total - 1);
+    }
+  }
+
   function handleScroll() {
-    const track = trackRef.current;
-    if (!track || track.clientWidth === 0) return;
-    setIndex(Math.round(track.scrollLeft / track.clientWidth));
+    if (rafRef.current === null) {
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        if (programmaticTargetRef.current !== null) return;
+        const track = trackRef.current;
+        if (!track || track.clientWidth === 0) return;
+        const nearest = Math.round(track.scrollLeft / track.clientWidth);
+        setIndex((prev) => (prev === nearest ? prev : nearest));
+      });
+    }
+
+    if (!("onscrollend" in HTMLElement.prototype)) {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(handleSettled, 150);
+    }
   }
 
   return (
@@ -71,8 +142,14 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
       aria-roledescription="carousel"
       aria-label="Galeri pola"
       className="mt-10 w-full"
-      onMouseEnter={() => setInteracting(true)}
-      onMouseLeave={() => setInteracting(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocused(false);
+        }
+      }}
     >
       <div className="relative mx-auto max-w-[695px]">
         {total > 1 ? (
@@ -81,7 +158,7 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
               type="button"
               onClick={() => scrollToSlide((index - 1 + total) % total)}
               aria-label="Slide pola sebelumnya"
-              className="absolute top-1/2 -left-14 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-white text-ink shadow-xs transition-colors hover:text-brand hover:shadow-card lg:flex"
+              className="touch-manipulation absolute top-1/2 -left-14 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-white text-ink shadow-xs transition-colors hover:text-brand hover:shadow-card lg:flex"
             >
               <BrandIcon name="chevron-left" size={24} />
             </button>
@@ -89,7 +166,7 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
               type="button"
               onClick={() => scrollToSlide((index + 1) % total)}
               aria-label="Slide pola berikutnya"
-              className="absolute top-1/2 -right-14 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-white text-ink shadow-xs transition-colors hover:text-brand hover:shadow-card lg:flex"
+              className="touch-manipulation absolute top-1/2 -right-14 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-white text-ink shadow-xs transition-colors hover:text-brand hover:shadow-card lg:flex"
             >
               <BrandIcon name="chevron-right" size={24} />
             </button>
@@ -99,11 +176,11 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
         <div
           ref={trackRef}
           onScroll={handleScroll}
-          onFocus={() => setInteracting(true)}
-          onBlur={() => setInteracting(false)}
+          onKeyDown={handleTrackKeyDown}
           tabIndex={0}
-          aria-live={isPlaying ? "off" : "polite"}
-          className="flex w-full snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto overscroll-x-contain [&::-webkit-scrollbar]:hidden"
+          role="group"
+          aria-label="Slide galeri pola"
+          className="touch-manipulation flex w-full snap-x snap-mandatory [scrollbar-width:none] overflow-x-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-brand [&::-webkit-scrollbar]:hidden"
         >
           {slides.map((slide, i) => (
             <div
@@ -121,7 +198,6 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
                   alt={slide.alt}
                   width={1116}
                   height={446}
-                  sizes="(min-width: 768px) 695px, 100vw"
                   className="h-auto w-full"
                 />
               ) : (
@@ -130,12 +206,11 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
                     fill
                     src={slide.src}
                     thumbSrc={slide.thumbSrc}
-                    variant="thumb"
+                    variant="full"
                     priority={i === 0 ? undefined : "low"}
                     alt={slide.alt}
-                    width={480}
-                    height={480}
-                    sizes="(min-width: 768px) 695px, 100vw"
+                    width={800}
+                    height={800}
                     className="object-contain"
                   />
                 </div>
@@ -145,20 +220,41 @@ export function PatternCarousel({ slides }: { slides: PatternSlide[] }) {
         </div>
       </div>
 
-      <div className="relative mx-auto mt-3 flex w-full max-w-[695px] flex-wrap items-center justify-center">
+      <p className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </p>
+
+      <div className="relative mx-auto mt-3 flex w-full max-w-[695px] flex-wrap items-center justify-center gap-1">
+        {canAutoplay ? (
+          <button
+            type="button"
+            onClick={() => setPausedByUser((prev) => !prev)}
+            aria-pressed={pausedByUser}
+            aria-label={pausedByUser ? "Putar otomatis galeri pola" : "Jeda putar otomatis galeri pola"}
+            className="inline-flex size-11 items-center justify-center rounded-full text-ink-muted transition-colors hover:text-brand motion-reduce:transition-none"
+          >
+            {pausedByUser ? (
+              <Play className="size-4" aria-hidden="true" />
+            ) : (
+              <Pause className="size-4" aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
         {slides.map((slide, i) => (
           <button
             key={slide.id}
             type="button"
             onClick={() => scrollToSlide(i)}
             aria-label={`Tampilkan slide ${i + 1}`}
-            aria-current={i === index}
+            aria-current={i === index ? "true" : undefined}
             className="group inline-flex min-h-11 min-w-11 items-center justify-center p-2"
           >
             <span
               className={cn(
-                "size-[9px] rounded-full transition-colors duration-200 motion-reduce:transition-none",
-                i === index ? "bg-brand" : "bg-line group-hover:bg-ink-muted/50"
+                "h-2.5 rounded-full transition-all duration-200 motion-reduce:transition-none",
+                i === index
+                  ? "w-6 bg-brand"
+                  : "w-2.5 bg-[#767676] group-hover:bg-ink"
               )}
             />
           </button>

@@ -28,6 +28,7 @@ import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -132,7 +133,11 @@ export function StorageDashboard({ data }: { data: MediaStorageSummaryDto }) {
               </p>
             </div>
           </div>
-          <Progress value={usage.usedPercent} className="h-3" />
+          <Progress
+            value={usage.usedPercent}
+            aria-label="Persentase penggunaan kuota bucket Cloudflare R2"
+            className="h-3"
+          />
         </CardContent>
       </Card>
 
@@ -219,7 +224,9 @@ export function StorageDashboard({ data }: { data: MediaStorageSummaryDto }) {
       <Card>
         <CardHeader className="flex flex-row items-baseline justify-between gap-2">
           <div>
-            <CardTitle className="text-base">Daftar Aset Media R2</CardTitle>
+            <CardTitle id="storage-assets-heading" className="text-base">
+              Daftar Aset Media R2
+            </CardTitle>
             <CardDescription>
               Menampilkan {items.length} dari {pagination.total.toLocaleString("id-ID")} aset.
             </CardDescription>
@@ -229,126 +236,152 @@ export function StorageDashboard({ data }: { data: MediaStorageSummaryDto }) {
           {items.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-12 text-center">
               <HardDrive className="mb-3 size-8 text-muted-foreground" aria-hidden="true" />
-              <p className="font-semibold">Belum ada aset di media_objects</p>
-              <p className="mt-1 max-w-md text-sm text-muted-foreground">
-                Unggah foto produk, portofolio, atau galeri pola untuk melihat pencatatan objek WebP di sini.
+              <p className="font-semibold">
+                {pagination.total > 0
+                  ? "Tidak ada aset di halaman ini"
+                  : "Belum ada aset di media_objects"}
               </p>
+              <p className="mt-1 max-w-md text-sm text-muted-foreground">
+                {pagination.total > 0
+                  ? "Jumlah halaman berubah setelah pembersihan. Kembali ke halaman pertama untuk melihat daftar aset."
+                  : "Unggah foto produk, portofolio, atau galeri pola untuk melihat pencatatan objek WebP di sini."}
+              </p>
+              {pagination.total > 0 ? (
+                <Button asChild variant="outline" size="sm" className="mt-4">
+                  <Link href="/admin/storage?page=1">Kembali ke halaman 1</Link>
+                </Button>
+              ) : null}
             </div>
           ) : (
-            <>
-              <div className="overflow-x-auto rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Aset &amp; Dimensi</TableHead>
-                      <TableHead>Folder</TableHead>
-                      <TableHead>Ukuran (Full + Thumb)</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Tanggal Unggah</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {items.map((item) => (
-                      <TableRow key={item.key}>
-                        <TableCell>
-                          <div className="flex items-center gap-3">
-                            <div className="relative size-11 shrink-0 overflow-hidden rounded-md border bg-muted">
-                              {item.thumbUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={item.thumbUrl}
-                                  alt=""
-                                  loading="lazy"
-                                  className="size-full object-cover"
-                                />
-                              ) : null}
-                            </div>
-                            <div className="min-w-0">
-                              <p
-                                className="max-w-[240px] truncate font-mono text-xs font-semibold"
-                                title={item.key}
-                              >
-                                {item.key}
-                              </p>
-                              <p className="text-xs text-muted-foreground tabular-nums">
-                                {item.width} x {item.height} px
-                              </p>
-                            </div>
+            <Table
+                responsive
+                containerClassName="rounded-md border"
+                containerLabelledBy="storage-assets-heading"
+              >
+                <TableCaption className="sr-only">
+                  Daftar aset media WebP di Cloudflare R2 beserta ukuran dan status referensi.
+                </TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Aset &amp; Dimensi</TableHead>
+                    <TableHead>Folder</TableHead>
+                    <TableHead>Ukuran (Full + Thumb)</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Tanggal Unggah</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {items.map((item) => (
+                    <TableRow key={item.key}>
+                      <TableCell data-label="Aset & Dimensi">
+                        <div className="flex items-center gap-3">
+                          <div className="relative size-11 shrink-0 overflow-hidden rounded-md border bg-muted">
+                            {item.thumbUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.thumbUrl}
+                                alt=""
+                                width={44}
+                                height={44}
+                                loading="lazy"
+                                className="size-full object-cover"
+                              />
+                            ) : null}
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">{item.folder || "umum"}</Badge>
-                        </TableCell>
-                        <TableCell className="tabular-nums">
-                          <p className="font-semibold">{formatBytes(item.totalBytes)}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {formatBytes(item.sizeBytes)} + {formatBytes(item.thumbSizeBytes)}
-                          </p>
-                        </TableCell>
-                        <TableCell>
-                          {item.isReferenced ? (
-                            <Badge variant="outline" className="gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
-                              <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                              Aktif
-                            </Badge>
-                          ) : item.isEligibleForCleanup ? (
-                            <Badge variant="secondary" className="gap-1">
-                              <AlertTriangle className="size-3.5" aria-hidden="true" />
-                              Siap dibersihkan
-                            </Badge>
-                          ) : (
-                            <Badge variant="secondary" className="gap-1">
-                              <Clock className="size-3.5" aria-hidden="true" />
-                              Tenggang 24 jam
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right text-muted-foreground tabular-nums">
-                          {formatDate(item.createdAt)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-
-              {pagination.totalPages > 1 ? (
-                <div className="mt-4 flex items-center justify-between text-sm">
-                  <p className="text-muted-foreground tabular-nums">
-                    Halaman {pagination.page} dari {pagination.totalPages}
-                  </p>
-                  <div className="flex gap-2">
-                    <Button
-                      asChild
-                      variant="outline"
-                      size="sm"
-                      disabled={pagination.page <= 1}
-                    >
-                      <Link
-                        href={`/admin/storage?page=${Math.max(1, pagination.page - 1)}`}
-                        aria-disabled={pagination.page <= 1}
-                      >
-                        Sebelumnya
-                      </Link>
-                    </Button>
-                    <Button
-                      asChild
-                      variant="outline"
-                      size="sm"
-                      disabled={pagination.page >= pagination.totalPages}
-                    >
-                      <Link
-                        href={`/admin/storage?page=${Math.min(pagination.totalPages, pagination.page + 1)}`}
-                        aria-disabled={pagination.page >= pagination.totalPages}
-                      >
-                        Berikutnya
-                      </Link>
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </>
+                          <div className="min-w-0">
+                            <p className="max-w-[260px] break-all font-mono text-xs font-semibold">
+                              {item.key}
+                            </p>
+                            <p className="text-xs text-muted-foreground tabular-nums">
+                              {item.width} x {item.height} px
+                            </p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell data-label="Folder">
+                        <Badge variant="outline">{item.folder || "umum"}</Badge>
+                      </TableCell>
+                      <TableCell data-label="Ukuran (Full + Thumb)" className="tabular-nums">
+                        <p className="font-semibold">{formatBytes(item.totalBytes)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatBytes(item.sizeBytes)} + {formatBytes(item.thumbSizeBytes)}
+                        </p>
+                      </TableCell>
+                      <TableCell data-label="Status">
+                        {item.isReferenced ? (
+                          <Badge variant="outline" className="gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                            Aktif
+                          </Badge>
+                        ) : item.isEligibleForCleanup ? (
+                          <Badge variant="secondary" className="gap-1">
+                            <AlertTriangle className="size-3.5" aria-hidden="true" />
+                            Siap dibersihkan
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary" className="gap-1">
+                            <Clock className="size-3.5" aria-hidden="true" />
+                            Tenggang 24 jam
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell data-label="Tanggal Unggah" className="text-right text-muted-foreground tabular-nums">
+                        {formatDate(item.createdAt)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
           )}
+
+          {pagination.totalPages > 1 ? (
+            <nav
+              aria-label="Paginasi aset media"
+              className="mt-4 flex items-center justify-between text-sm"
+            >
+              <p className="text-muted-foreground tabular-nums">
+                Halaman {pagination.page} dari {pagination.totalPages}
+              </p>
+              <div className="flex gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <Link
+                    href={`/admin/storage?page=${Math.max(1, pagination.page - 1)}`}
+                    aria-disabled={pagination.page <= 1 ? "true" : undefined}
+                    onClick={(event) => {
+                      if (pagination.page <= 1) event.preventDefault();
+                    }}
+                    className={
+                      pagination.page <= 1
+                        ? "cursor-not-allowed opacity-50"
+                        : undefined
+                    }
+                  >
+                    Sebelumnya
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link
+                    href={`/admin/storage?page=${Math.min(pagination.totalPages, pagination.page + 1)}`}
+                    aria-disabled={
+                      pagination.page >= pagination.totalPages ? "true" : undefined
+                    }
+                    onClick={(event) => {
+                      if (pagination.page >= pagination.totalPages) {
+                        event.preventDefault();
+                      }
+                    }}
+                    className={
+                      pagination.page >= pagination.totalPages
+                        ? "cursor-not-allowed opacity-50"
+                        : undefined
+                    }
+                  >
+                    Berikutnya
+                  </Link>
+                </Button>
+              </div>
+            </nav>
+          ) : null}
         </CardContent>
       </Card>
     </div>

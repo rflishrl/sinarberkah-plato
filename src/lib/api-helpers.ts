@@ -10,16 +10,32 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(hashA, hashB);
 }
 
+function normalizeHostHeader(rawHost: string | null | undefined, protocol = "https:"): string | null {
+  const trimmed = rawHost?.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(`${protocol}//${trimmed}`).host;
+  } catch {
+    return null;
+  }
+}
+
 export function assertSameOrigin(request: Request): void {
   const origin = request.headers.get("origin");
-  const host = request.headers.get("host");
-  let originHost: string | null = null;
+  let originUrl: URL | null = null;
   try {
-    originHost = origin ? new URL(origin).host : null;
+    originUrl = origin ? new URL(origin) : null;
   } catch {
-    originHost = null;
+    originUrl = null;
   }
-  if (!originHost || originHost !== host) {
+  const rawExpectedHost =
+    request.headers.get("x-forwarded-host")?.split(",")[0] ??
+    request.headers.get("host");
+  const expectedHost = normalizeHostHeader(
+    rawExpectedHost,
+    originUrl?.protocol || "https:"
+  );
+  if (!originUrl || !expectedHost || originUrl.host !== expectedHost) {
     throw new AppError("FORBIDDEN", "Asal permintaan tidak diizinkan.");
   }
 }
@@ -28,10 +44,7 @@ export function applyCors(request: Request, response: Response): void {
   const origin = request.headers.get("origin");
   if (origin && getAllowedOrigins().includes(origin)) {
     response.headers.set("Access-Control-Allow-Origin", origin);
-    response.headers.set(
-      "Access-Control-Allow-Methods",
-      "GET, POST, PATCH, DELETE, OPTIONS"
-    );
+    response.headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
     response.headers.set(
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, x-request-id"
@@ -45,10 +58,7 @@ export function handlePreflight(request: Request): Response {
   const headers = new Headers();
   if (origin && getAllowedOrigins().includes(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
-    headers.set(
-      "Access-Control-Allow-Methods",
-      "GET, POST, PATCH, DELETE, OPTIONS"
-    );
+    headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
     headers.set(
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, x-request-id"

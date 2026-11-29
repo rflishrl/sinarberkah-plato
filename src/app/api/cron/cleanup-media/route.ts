@@ -6,7 +6,7 @@ export async function GET(request: Request) {
   try {
     const secret = process.env.CRON_SECRET?.trim();
     if (!secret) {
-      throw new AppError("UNAVAILABLE", "CRON_SECRET belum diisi.");
+      throw new AppError("UNAVAILABLE", "Layanan pembersihan terjadwal belum tersedia.");
     }
     const authHeader = request.headers.get("authorization") ?? "";
     if (!safeEqual(authHeader, `Bearer ${secret}`)) {

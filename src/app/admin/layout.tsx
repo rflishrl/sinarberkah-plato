@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import type { ReactNode } from "react";
 
 import { AdminHeader } from "@/components/admin/admin-header";
 import { AppSidebar } from "@/components/admin/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
-import { getAdminSession } from "@/lib/auth";
+import { requireAdminPageSession } from "@/lib/auth";
 
 export const metadata: Metadata = {
   title: {
@@ -20,13 +20,20 @@ export default async function AdminLayout({
 }: {
   children: ReactNode;
 }) {
-  const session = await getAdminSession();
-  if (!session) {
-    redirect("/login");
-  }
+  const [session, cookieStore] = await Promise.all([
+    requireAdminPageSession(),
+    cookies(),
+  ]);
+  const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
 
   return (
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={defaultOpen}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground"
+      >
+        Lewati ke konten utama
+      </a>
       <AppSidebar
         user={{
           name: session.user.name || "Administrator",

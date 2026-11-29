@@ -15,7 +15,6 @@ export function About() {
               alt="Pekerja menggerinda rangka besi hingga memercikkan api"
               width={464}
               height={580}
-              sizes="(min-width: 1024px) 250px, 60vw"
               className="object-cover"
             />
           </div>
@@ -27,7 +26,6 @@ export function About() {
               alt="Pekerja mengelas pipa besi di dalam bengkel"
               width={1074}
               height={806}
-              sizes="(min-width: 1024px) 250px, 60vw"
               className="object-cover object-[25%_50%]"
             />
           </div>

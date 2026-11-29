@@ -7,28 +7,33 @@ import { MediaImage } from "@/components/public/media-image";
 import type { GalleryItem } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
-const CLONE_COPIES = 3;
-
 export function PortfolioRow({ items }: { items: GalleryItem[] }) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [canScroll, setCanScroll] = useState(true);
+  const [announcement, setAnnouncement] = useState("");
+
+  const totalMarqueeCopies = useMemo(() => {
+    const minPerHalf = Math.max(1, Math.ceil(4 / Math.max(items.length, 1)));
+    return minPerHalf * 2;
+  }, [items.length]);
 
   const marqueeItems = useMemo(
-    () => [
-      ...items.map((item) => ({ item, isClone: false, key: item.id })),
-      ...Array.from({ length: CLONE_COPIES }, (_, copy) =>
-        items.map((item) => ({
-          item,
-          isClone: true,
-          key: `${item.id}-clone-${copy}`,
-        }))
-      ).flat(),
-    ],
-    [items]
+    () =>
+      items.length === 0
+        ? []
+        : Array.from({ length: totalMarqueeCopies }, (_, copy) =>
+            items.map((item) => ({
+              item,
+              isClone: copy > 0,
+              key: copy === 0 ? item.id : `${item.id}-clone-${copy}`,
+            }))
+          ).flat(),
+    [items, totalMarqueeCopies]
   );
 
-  const handleScroll = useCallback(() => {
+  const syncActiveCard = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     setCanScroll(viewport.scrollWidth > viewport.clientWidth + 2);
@@ -58,13 +63,26 @@ export function PortfolioRow({ items }: { items: GalleryItem[] }) {
     setActiveIndex(closest);
   }, []);
 
+  const handleScroll = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      syncActiveCard();
+    });
+  }, [syncActiveCard]);
+
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const observer = new ResizeObserver(handleScroll);
+    const observer = new ResizeObserver(syncActiveCard);
     observer.observe(viewport);
-    return () => observer.disconnect();
-  }, [handleScroll]);
+    return () => {
+      observer.disconnect();
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, [syncActiveCard]);
 
   function scrollToCard(index: number) {
     const viewport = viewportRef.current;
@@ -83,6 +101,10 @@ export function PortfolioRow({ items }: { items: GalleryItem[] }) {
       left: delta,
       behavior: reduceMotion ? "auto" : "smooth",
     });
+    const targetItem = items[index];
+    if (targetItem) {
+      setAnnouncement(`Proyek ${index + 1} dari ${items.length}: ${targetItem.title}`);
+    }
   }
 
   const marqueeStyle = {
@@ -93,10 +115,11 @@ export function PortfolioRow({ items }: { items: GalleryItem[] }) {
     <div className="min-w-0">
       <div
         ref={viewportRef}
+        tabIndex={0}
         onScroll={handleScroll}
         role="region"
         aria-label="Contoh proyek yang pernah dikerjakan"
-        className="marquee-viewport snap-x snap-mandatory scroll-pl-5 [scrollbar-width:none] overflow-x-auto px-5 pb-4 sm:scroll-pl-8 sm:px-8 lg:pr-0 lg:pl-6 [&::-webkit-scrollbar]:hidden"
+        className="marquee-viewport snap-x snap-mandatory scroll-pl-5 [scrollbar-width:none] overflow-x-auto overscroll-x-contain px-5 pb-4 focus-visible:outline-2 focus-visible:outline-brand sm:scroll-pl-8 sm:px-8 lg:pr-0 lg:pl-6 [&::-webkit-scrollbar]:hidden"
       >
         <div className="marquee-track flex w-max" style={marqueeStyle}>
           {marqueeItems.map((entry) => (
@@ -114,7 +137,6 @@ export function PortfolioRow({ items }: { items: GalleryItem[] }) {
                 alt={entry.isClone ? "" : entry.item.title}
                 width={480}
                 height={510}
-                sizes="(min-width: 640px) 240px, 70vw"
                 className="object-cover"
               />
             </figure>
@@ -141,13 +163,15 @@ export function PortfolioRow({ items }: { items: GalleryItem[] }) {
                 type="button"
                 onClick={() => scrollToCard(i)}
                 aria-label={`Tampilkan proyek ${i + 1}`}
-                aria-current={i === activeIndex}
+                aria-current={i === activeIndex ? "true" : undefined}
                 className="group inline-flex min-h-11 min-w-11 items-center justify-center p-2"
               >
                 <span
                   className={cn(
-                    "size-2.5 rounded-full transition-colors duration-200 motion-reduce:transition-none",
-                    i === activeIndex ? "bg-brand" : "bg-line group-hover:bg-ink-muted/50"
+                    "h-2.5 rounded-full transition-all duration-200 motion-reduce:transition-none",
+                    i === activeIndex
+                      ? "w-6 bg-brand"
+                      : "w-2.5 bg-[#767676] group-hover:bg-ink"
                   )}
                 />
               </button>
@@ -165,6 +189,10 @@ export function PortfolioRow({ items }: { items: GalleryItem[] }) {
           </button>
         </div>
       ) : null}
+
+      <p className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </p>
     </div>
   );
 }

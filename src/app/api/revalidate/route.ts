@@ -13,7 +13,7 @@ export async function POST(request: Request) {
   try {
     const secret = process.env.REVALIDATE_SECRET?.trim();
     if (!secret) {
-      throw new AppError("UNAVAILABLE", "REVALIDATE_SECRET belum diisi.");
+      throw new AppError("UNAVAILABLE", "Layanan revalidasi belum tersedia.");
     }
     const header = request.headers.get("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";

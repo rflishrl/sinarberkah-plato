@@ -35,6 +35,10 @@ export interface GalleryItem {
   updatedAt: string;
 }
 
+function escapeIlikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 function mapProduct(row: typeof products.$inferSelect): ProductItem {
   const rawImage = row.imageKey || row.imageUrl;
   return {
@@ -79,11 +83,12 @@ export async function listPublicProducts(params?: {
   const limit = Math.min(100, Math.max(1, params?.limit ?? 100));
   const offset = (page - 1) * limit;
   const search = params?.q?.trim();
+  const escapedSearch = search ? escapeIlikePattern(search) : undefined;
 
-  const condition = search
+  const condition = escapedSearch
     ? and(
         eq(products.isActive, true),
-        or(ilike(products.name, `%${search}%`), ilike(products.category, `%${search}%`))
+        or(ilike(products.name, `%${escapedSearch}%`), ilike(products.category, `%${escapedSearch}%`))
       )
     : eq(products.isActive, true);
 
@@ -122,11 +127,12 @@ export async function listPublicGallery(
   const limit = Math.min(100, Math.max(1, params?.limit ?? 100));
   const offset = (page - 1) * limit;
   const search = params?.q?.trim();
+  const escapedSearch = search ? escapeIlikePattern(search) : undefined;
 
-  const condition = search
+  const condition = escapedSearch
     ? and(
         eq(galleryItems.kind, kind),
-        or(ilike(galleryItems.title, `%${search}%`), ilike(galleryItems.type, `%${search}%`))
+        or(ilike(galleryItems.title, `%${escapedSearch}%`), ilike(galleryItems.type, `%${escapedSearch}%`))
       )
     : eq(galleryItems.kind, kind);
 
@@ -151,7 +157,8 @@ export async function listAdminProducts(): Promise<ProductItem[]> {
   const rows = await db
     .select()
     .from(products)
-    .orderBy(desc(products.createdAt));
+    .orderBy(desc(products.createdAt))
+    .limit(1000);
   return rows.map(mapProduct);
 }
 
@@ -160,7 +167,8 @@ export async function listAdminGallery(kind: GalleryKind): Promise<GalleryItem[]
     .select()
     .from(galleryItems)
     .where(eq(galleryItems.kind, kind))
-    .orderBy(desc(galleryItems.createdAt));
+    .orderBy(desc(galleryItems.createdAt))
+    .limit(1000);
   return rows.map(mapGalleryItem);
 }
 

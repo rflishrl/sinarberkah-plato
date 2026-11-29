@@ -4,19 +4,18 @@ import { EmptyState } from "@/components/public/empty-state";
 import { JsonLd } from "@/components/public/json-ld";
 import { PageHeader } from "@/components/public/page-header";
 import { ProductGrid } from "@/components/public/product-grid";
-import { absoluteUrl, siteConfig } from "@/lib/data/site";
+import { absoluteUrl, buildPublicPageMetadata } from "@/lib/data/site";
 import { resolveMediaUrl } from "@/lib/media-url";
 import { listPublicProducts } from "@/lib/queries";
 
 export const revalidate = 3600;
+const IS_BUILD_PHASE = process.env.NEXT_PHASE === "phase-production-build";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPublicPageMetadata({
   title: "Produk",
   description: "Daftar produk dan harga dari Sinar Berkah.",
-  alternates: {
-    canonical: `${siteConfig.url}/products`,
-  },
-};
+  path: "/products",
+});
 
 export default async function ProductsPage() {
   let products: Awaited<ReturnType<typeof listPublicProducts>>["items"] = [];
@@ -25,6 +24,7 @@ export default async function ProductsPage() {
     products = res.items;
   } catch (error) {
     console.error("[products] gagal memuat daftar produk:", error);
+    if (!IS_BUILD_PHASE) throw error;
   }
 
   const jsonLd = {

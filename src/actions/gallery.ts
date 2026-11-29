@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 
 import { db } from "@/db";
 import { galleryItems } from "@/db/schema";
@@ -10,7 +11,7 @@ import { AppError, notFoundError, toSafeErrorMessage } from "@/lib/errors";
 import { isUuid } from "@/lib/format";
 import { comparableMediaRef } from "@/lib/media-key";
 import { normalizeMediaInputForStorage } from "@/lib/r2";
-import { deleteStoredMedia, getTrackedMediaSize } from "@/lib/r2-limiter";
+import { deleteStoredMedia, requireTrackedMediaSize } from "@/lib/r2-limiter";
 import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import {
   galleryCreateSchema,
@@ -22,6 +23,16 @@ import {
 export type MutationResult<T = { id: string }> =
   | { ok: true; data: T }
   | { ok: false; error: string };
+
+const galleryKindSchema = z.enum(["portfolio", "pattern"]);
+
+function assertGalleryKind(kind: GalleryKind): GalleryKind {
+  const parsed = galleryKindSchema.safeParse(kind);
+  if (!parsed.success) {
+    throw new AppError("BAD_REQUEST", "Jenis galeri tidak valid.");
+  }
+  return parsed.data;
+}
 
 function revalidateGalleryRoutes(kind: GalleryKind) {
   revalidatePath("/");
@@ -40,6 +51,7 @@ export async function createGalleryItemAction(
   rawInput: GalleryFormValues
 ): Promise<MutationResult> {
   try {
+    const safeKind = assertGalleryKind(kind);
     const session = await requireAdminSession();
     await consumeRateLimit(RATE_LIMITS.adminMutation, session.user.id);
 
@@ -52,12 +64,12 @@ export async function createGalleryItemAction(
     }
 
     const normalizedKey = normalizeMediaInputForStorage(parsed.data.imageUrl);
-    const imageSize = await getTrackedMediaSize(normalizedKey);
+    const imageSize = await requireTrackedMediaSize(normalizedKey);
 
     const inserted = await db
       .insert(galleryItems)
       .values({
-        kind,
+        kind: safeKind,
         title: parsed.data.title,
         type: parsed.data.type,
         description: parsed.data.description,
@@ -69,10 +81,10 @@ export async function createGalleryItemAction(
 
     const id = inserted[0]?.id;
     if (!id) {
-      throw new AppError("INTERNAL", `Gagal menyimpan ${kindLabel(kind).toLowerCase()} baru.`);
+      throw new AppError("INTERNAL", `Gagal menyimpan ${kindLabel(safeKind).toLowerCase()} baru.`);
     }
 
-    revalidateGalleryRoutes(kind);
+    revalidateGalleryRoutes(safeKind);
     return { ok: true, data: { id } };
   } catch (error) {
     return { ok: false, error: toSafeErrorMessage(error) };
@@ -85,10 +97,11 @@ export async function updateGalleryItemAction(
   rawInput: Partial<GalleryFormValues>
 ): Promise<MutationResult> {
   try {
+    const safeKind = assertGalleryKind(kind);
     const session = await requireAdminSession();
     await consumeRateLimit(RATE_LIMITS.adminMutation, session.user.id);
 
-    if (!isUuid(id)) throw notFoundError(kindLabel(kind));
+    if (!isUuid(id)) throw notFoundError(kindLabel(safeKind));
 
     const parsed = galleryUpdateSchema.safeParse(rawInput);
     if (!parsed.success) {
@@ -101,20 +114,26 @@ export async function updateGalleryItemAction(
     const existingRows = await db
       .select()
       .from(galleryItems)
-      .where(and(eq(galleryItems.id, id), eq(galleryItems.kind, kind)))
+      .where(and(eq(galleryItems.id, id), eq(galleryItems.kind, safeKind)))
       .limit(1);
     const existing = existingRows[0];
-    if (!existing) throw notFoundError(kindLabel(kind));
+    if (!existing) throw notFoundError(kindLabel(safeKind));
 
     const previousImageRef = existing.imageKey || existing.imageUrl;
-    const nextImageKey =
-      parsed.data.imageUrl !== undefined
-        ? normalizeMediaInputForStorage(parsed.data.imageUrl)
-        : previousImageRef;
-    const nextImageSize =
-      parsed.data.imageUrl !== undefined
-        ? await getTrackedMediaSize(nextImageKey)
-        : Number(existing.imageSize ?? 0);
+    const isImageUpdated = parsed.data.imageUrl !== undefined;
+    const nextImageKey = isImageUpdated
+      ? normalizeMediaInputForStorage(parsed.data.imageUrl ?? "")
+      : "";
+    const nextImageUrl = isImageUpdated ? nextImageKey : existing.imageUrl;
+    const nextImageKeyColumn = isImageUpdated ? nextImageKey : existing.imageKey;
+    const imageChanged =
+      isImageUpdated &&
+      comparableMediaRef(previousImageRef) !== comparableMediaRef(nextImageKey);
+    const nextImageSize = isImageUpdated
+      ? imageChanged
+        ? await requireTrackedMediaSize(nextImageKey)
+        : Number(existing.imageSize ?? 0)
+      : Number(existing.imageSize ?? 0);
 
     await db
       .update(galleryItems)
@@ -122,21 +141,18 @@ export async function updateGalleryItemAction(
         title: parsed.data.title ?? existing.title,
         type: parsed.data.type ?? existing.type,
         description: parsed.data.description ?? existing.description,
-        imageUrl: nextImageKey,
-        imageKey: nextImageKey,
+        imageUrl: nextImageUrl,
+        imageKey: nextImageKeyColumn,
         imageSize: nextImageSize,
         updatedAt: new Date(),
       })
-      .where(and(eq(galleryItems.id, id), eq(galleryItems.kind, kind)));
+      .where(and(eq(galleryItems.id, id), eq(galleryItems.kind, safeKind)));
 
-    if (
-      previousImageRef &&
-      comparableMediaRef(previousImageRef) !== comparableMediaRef(nextImageKey)
-    ) {
+    if (previousImageRef && imageChanged) {
       await deleteStoredMedia(previousImageRef);
     }
 
-    revalidateGalleryRoutes(kind);
+    revalidateGalleryRoutes(safeKind);
     return { ok: true, data: { id } };
   } catch (error) {
     return { ok: false, error: toSafeErrorMessage(error) };
@@ -148,20 +164,21 @@ export async function deleteGalleryItemAction(
   id: string
 ): Promise<MutationResult> {
   try {
+    const safeKind = assertGalleryKind(kind);
     const session = await requireAdminSession();
     await consumeRateLimit(RATE_LIMITS.adminMutation, session.user.id);
 
-    if (!isUuid(id)) throw notFoundError(kindLabel(kind));
+    if (!isUuid(id)) throw notFoundError(kindLabel(safeKind));
 
     const deletedRows = await db
       .delete(galleryItems)
-      .where(and(eq(galleryItems.id, id), eq(galleryItems.kind, kind)))
+      .where(and(eq(galleryItems.id, id), eq(galleryItems.kind, safeKind)))
       .returning();
     const deleted = deletedRows[0];
-    if (!deleted) throw notFoundError(kindLabel(kind));
+    if (!deleted) throw notFoundError(kindLabel(safeKind));
 
     await deleteStoredMedia(deleted.imageKey || deleted.imageUrl);
-    revalidateGalleryRoutes(kind);
+    revalidateGalleryRoutes(safeKind);
     return { ok: true, data: { id } };
   } catch (error) {
     return { ok: false, error: toSafeErrorMessage(error) };

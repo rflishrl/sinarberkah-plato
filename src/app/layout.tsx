@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { Providers } from "@/components/providers";
 import { absoluteUrl, siteConfig } from "@/lib/data/site";
+import { getPublicMediaDomain } from "@/lib/env";
 
 import "./globals.css";
 
@@ -60,8 +61,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       suppressHydrationWarning
       className={`${mulish.variable} ${openSans.variable}`}
     >
+      <head>
+        <meta name="color-scheme" content="light dark" />
+      </head>
       <body className="flex min-h-dvh flex-col bg-background font-sans text-foreground antialiased">
-        <Providers>{children}</Providers>
+        <Providers mediaDomain={getPublicMediaDomain()}>{children}</Providers>
       </body>
     </html>
   );

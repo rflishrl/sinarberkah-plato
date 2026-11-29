@@ -3,19 +3,18 @@ import type { Metadata } from "next";
 import { EmptyState } from "@/components/public/empty-state";
 import { MediaImage } from "@/components/public/media-image";
 import { PageHeader } from "@/components/public/page-header";
-import { siteConfig } from "@/lib/data/site";
+import { buildPublicPageMetadata } from "@/lib/data/site";
 import { listPublicGallery } from "@/lib/queries";
 
 export const revalidate = 3600;
+const IS_BUILD_PHASE = process.env.NEXT_PHASE === "phase-production-build";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPublicPageMetadata({
   title: "Portofolio",
   description:
     "Proyek ornamen, railing, pagar dan sketsel yang pernah dikerjakan Sinar Berkah.",
-  alternates: {
-    canonical: `${siteConfig.url}/portfolio`,
-  },
-};
+  path: "/portfolio",
+});
 
 export default async function PortfolioPage() {
   let items: Awaited<ReturnType<typeof listPublicGallery>>["items"] = [];
@@ -24,6 +23,7 @@ export default async function PortfolioPage() {
     items = res.items;
   } catch (error) {
     console.error("[portfolio] gagal memuat portofolio:", error);
+    if (!IS_BUILD_PHASE) throw error;
   }
 
   return (
@@ -48,7 +48,6 @@ export default async function PortfolioPage() {
                     alt={item.title}
                     width={480}
                     height={360}
-                    sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
                     className="object-cover"
                   />
                 </div>

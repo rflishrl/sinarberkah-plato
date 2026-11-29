@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import {
-  DeleteObjectCommand,
+  DeleteObjectsCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -22,7 +22,12 @@ let cachedS3Client: { key: string; client: S3Client } | undefined;
 
 function getS3Client(): { client: S3Client; bucketName: string } {
   const config = getR2ServerConfig();
-  const cacheKey = `${config.endpoint}|${config.accessKeyId}|${config.bucketName}`;
+  const secretDigest = crypto
+    .createHash("sha256")
+    .update(config.secretAccessKey)
+    .digest("hex")
+    .slice(0, 12);
+  const cacheKey = `${config.endpoint}|${config.accessKeyId}|${secretDigest}|${config.bucketName}`;
   if (!cachedS3Client || cachedS3Client.key !== cacheKey) {
     cachedS3Client = {
       key: cacheKey,
@@ -60,21 +65,41 @@ export function generateMediaKey(nonProd = isNonProductionMediaEnv()): string {
 }
 
 export function getPublicMediaUrl(keyOrUrl: string): string {
-  if (!keyOrUrl) return "";
-  if (isLegacyMediaUrl(keyOrUrl)) return keyOrUrl;
-  const key = assertValidMediaKey(keyOrUrl);
+  const value = keyOrUrl.trim();
+  if (!value) return "";
+  if (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\")) {
+    return value;
+  }
+  if (isLegacyMediaUrl(value)) return value;
+  if (!isValidMediaKey(value)) return "";
   const domain = getPublicMediaDomain();
-  if (!domain) return key;
-  return `${domain}/${key}`;
+  if (!domain) return "";
+  return `${domain}/${value}`;
 }
 
 export function getPublicThumbUrl(keyOrUrl: string): string {
-  if (!keyOrUrl) return "";
-  if (isLegacyMediaUrl(keyOrUrl)) return keyOrUrl;
-  const thumbKey = deriveThumbKey(assertValidMediaKey(keyOrUrl));
+  const value = keyOrUrl.trim();
+  if (!value) return "";
+  if (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\")) {
+    return value;
+  }
   const domain = getPublicMediaDomain();
-  if (!domain) return thumbKey;
-  return `${domain}/${thumbKey}`;
+  if (isLegacyMediaUrl(value)) {
+    const extracted = extractCanonicalKeyFromHttpsUrl(value);
+    if (extracted && domain) {
+      try {
+        if (new URL(domain).origin === extracted.origin) {
+          return `${domain}/${deriveThumbKey(extracted.key)}`;
+        }
+      } catch {
+        // Ignore invalid configured domain
+      }
+    }
+    return value;
+  }
+  if (!isValidMediaKey(value)) return "";
+  if (!domain) return "";
+  return `${domain}/${deriveThumbKey(value)}`;
 }
 
 export function normalizeMediaInputForStorage(value: string): string {
@@ -192,27 +217,47 @@ export async function deleteR2Objects(
   const { client, bucketName } = getS3Client();
   const deleted: string[] = [];
   const failed: Array<{ key: string; message: string }> = [];
+  const validKeys: string[] = [];
 
   for (const rawKey of keys) {
-    const key = assertValidObjectKey(rawKey);
+    if (!isValidObjectKey(rawKey)) {
+      failed.push({ key: rawKey, message: "Key objek media tidak valid." });
+      continue;
+    }
+    validKeys.push(rawKey);
+  }
+
+  const BATCH_SIZE = 1000;
+  for (let i = 0; i < validKeys.length; i += BATCH_SIZE) {
+    const chunk = validKeys.slice(i, i + BATCH_SIZE);
     try {
-      await client.send(
-        new DeleteObjectCommand({
+      const response = await client.send(
+        new DeleteObjectsCommand({
           Bucket: bucketName,
-          Key: key,
+          Delete: {
+            Objects: chunk.map((Key) => ({ Key })),
+            Quiet: false,
+          },
         })
       );
-      deleted.push(key);
+      const errorMap = new Map<string, string>();
+      for (const err of response.Errors ?? []) {
+        if (err.Key) {
+          errorMap.set(err.Key, err.Message ?? err.Code ?? "Gagal menghapus objek.");
+        }
+      }
+      for (const key of chunk) {
+        const errMsg = errorMap.get(key);
+        if (errMsg) {
+          failed.push({ key, message: errMsg });
+        } else {
+          deleted.push(key);
+        }
+      }
     } catch (error) {
-      const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata
-        ?.httpStatusCode;
-      if (status === 404) {
-        deleted.push(key);
-      } else {
-        failed.push({
-          key,
-          message: error instanceof Error ? error.message : String(error),
-        });
+      const message = error instanceof Error ? error.message : String(error);
+      for (const key of chunk) {
+        failed.push({ key, message });
       }
     }
   }

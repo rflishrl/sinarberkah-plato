@@ -33,6 +33,7 @@ export const products = pgTable(
   (table) => [
     check("products_price_check", sql`${table.price} >= 0`),
     index("products_created_at_idx").on(table.createdAt.desc()),
+    index("products_updated_at_idx").on(table.updatedAt.desc()),
     index("products_active_idx").on(table.isActive, table.createdAt.desc()),
   ]
 );

@@ -10,27 +10,27 @@ import { formatRupiah } from "@/lib/format";
 import type { ProductItem } from "@/lib/queries";
 import { whatsappLink } from "@/lib/whatsapp";
 
+const urlQueryListeners = new Set<() => void>();
+
 function subscribeUrlQuery(callback: () => void) {
+  urlQueryListeners.add(callback);
   window.addEventListener("popstate", callback);
-  return () => window.removeEventListener("popstate", callback);
+  return () => {
+    urlQueryListeners.delete(callback);
+    window.removeEventListener("popstate", callback);
+  };
 }
 
 function getUrlQuerySnapshot(): string {
   return (new URLSearchParams(window.location.search).get("q") ?? "").slice(0, 100);
 }
 
-export function ProductGrid({
-  products,
-  initialQuery = "",
-}: {
-  products: ProductItem[];
-  initialQuery?: string;
-}) {
+export function ProductGrid({ products }: { products: ProductItem[] }) {
   const inputId = useId();
   const query = useSyncExternalStore(
     subscribeUrlQuery,
     getUrlQuerySnapshot,
-    () => initialQuery.slice(0, 100)
+    () => ""
   );
 
   const visible = useMemo(() => {
@@ -52,7 +52,9 @@ export function ProductGrid({
       url.searchParams.delete("q");
     }
     window.history.replaceState(null, "", url.pathname + url.search);
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    for (const listener of urlQueryListeners) {
+      listener();
+    }
   }
 
   return (
@@ -104,7 +106,6 @@ export function ProductGrid({
                       alt={product.name}
                       width={480}
                       height={360}
-                      sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
                       className="object-cover transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none"
                     />
                   ) : (

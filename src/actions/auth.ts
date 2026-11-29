@@ -1,8 +1,10 @@
 "use server";
 
-import { headers } from "next/headers";
+import { eq } from "drizzle-orm";
+import { cookies, headers } from "next/headers";
 import { z } from "zod";
 
+import { db, schema } from "@/db";
 import { auth } from "@/lib/auth";
 import { AppError, toSafeErrorMessage } from "@/lib/errors";
 import {
@@ -31,7 +33,7 @@ export async function loginAdminAction(rawInput: {
   website?: string;
 }): Promise<LoginActionResult> {
   try {
-    const normalizedEmail = (rawInput.email ?? "").trim().toLowerCase();
+    const normalizedEmail = (rawInput.email ?? "").trim().toLowerCase().slice(0, 320);
 
     if ((rawInput.website ?? "").trim().length > 0) {
       return { ok: true, email: normalizedEmail };
@@ -41,7 +43,7 @@ export async function loginAdminAction(rawInput: {
     const clientIp = getClientIpFromHeaders(requestHeaders);
     const loginKey = `${clientIp}:${normalizedEmail || "anonymous"}`;
 
-    await consumeRateLimit(RATE_LIMITS.login, loginKey);
+    await consumeRateLimit(RATE_LIMITS.login, loginKey, { failClosed: true });
 
     const parsed = loginSchema.safeParse(rawInput);
     if (!parsed.success) {
@@ -71,9 +73,17 @@ export async function loginAdminAction(rawInput: {
       headers: requestHeaders,
     });
 
-    const role = (result?.user as { role?: string } | undefined)?.role ?? "admin";
+    const role = (result?.user as { role?: string } | undefined)?.role;
     if (role !== "admin") {
-      await auth.api.signOut({ headers: requestHeaders });
+      if (result?.token) {
+        await db.delete(schema.session).where(eq(schema.session.token, result.token));
+      }
+      const cookieStore = await cookies();
+      for (const cookie of cookieStore.getAll()) {
+        if (cookie.name.includes("better-auth.session_token")) {
+          cookieStore.delete(cookie.name);
+        }
+      }
       return { ok: false, error: "Akun ini tidak punya akses admin." };
     }
 
@@ -98,17 +108,6 @@ export async function loginAdminAction(rawInput: {
     if (status === 401 || status === 403) {
       return { ok: false, error: "Email atau password salah." };
     }
-    return { ok: false, error: toSafeErrorMessage(error) };
-  }
-}
-
-export async function logoutAdminAction(): Promise<{ ok: boolean; error?: string }> {
-  try {
-    await auth.api.signOut({
-      headers: await headers(),
-    });
-    return { ok: true };
-  } catch (error) {
     return { ok: false, error: toSafeErrorMessage(error) };
   }
 }

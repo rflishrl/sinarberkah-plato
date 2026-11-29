@@ -19,16 +19,18 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { requireAdminPageSession } from "@/lib/auth";
 import { isR2Configured } from "@/lib/env";
 import { formatBytes, formatDate, formatMbOrGb, formatRupiah } from "@/lib/format";
 import { getDashboardStats } from "@/lib/queries";
 import { getMediaStorageSummary } from "@/lib/r2-limiter";
 
 export default async function AdminDashboardPage() {
+  await requireAdminPageSession();
   const storageReady = isR2Configured();
   const [stats, storage] = await Promise.all([
     getDashboardStats(),
-    getMediaStorageSummary({ page: 1, limit: 1 }),
+    getMediaStorageSummary({ page: 1, limit: 1, includeItems: false }),
   ]);
 
   const statCards = [
@@ -134,7 +136,7 @@ export default async function AdminDashboardPage() {
                       {card.label}
                     </CardTitle>
                     <Icon
-                      className="size-4 text-muted-foreground group-hover:text-brand"
+                      className="size-4 text-muted-foreground group-hover:text-brand-ink"
                       aria-hidden="true"
                     />
                   </CardHeader>
@@ -144,7 +146,7 @@ export default async function AdminDashboardPage() {
                         {card.value}
                       </span>
                       <ArrowUpRight
-                        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-brand"
+                        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-brand-ink"
                         aria-hidden="true"
                       />
                     </div>
@@ -171,7 +173,11 @@ export default async function AdminDashboardPage() {
             <Badge variant={quotaBadgeVariant}>{quotaStatusLabel}</Badge>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Progress value={storage.usage.usedPercent} className="h-2.5" />
+            <Progress
+              value={storage.usage.usedPercent}
+              aria-label="Persentase penggunaan kuota bucket Cloudflare R2"
+              className="h-2.5"
+            />
             <div className="grid grid-cols-2 gap-3 text-sm tabular-nums">
               <div className="rounded-md border p-3">
                 <p className="text-xs text-muted-foreground">Terpakai</p>
@@ -192,7 +198,7 @@ export default async function AdminDashboardPage() {
               </span>
               <Link
                 href="/admin/storage"
-                className="font-medium text-brand hover:underline"
+                className="font-medium text-brand-ink hover:underline"
               >
                 Detail penyimpanan
               </Link>
@@ -210,7 +216,7 @@ export default async function AdminDashboardPage() {
             </div>
             <Link
               href="/admin/products"
-              className="text-xs font-medium text-brand hover:underline"
+              className="text-xs font-medium text-brand-ink hover:underline"
             >
               Lihat semua
             </Link>
@@ -234,12 +240,12 @@ export default async function AdminDashboardPage() {
                       </p>
                     </div>
                     <div className="shrink-0 text-right tabular-nums">
-                      <p className="font-semibold text-brand">
+                      <p className="font-semibold text-brand-ink">
                         {formatRupiah(item.price)}
                       </p>
                       <Badge
                         variant={item.isActive ? "outline" : "secondary"}
-                        className="mt-0.5 text-[11px]"
+                        className="mt-0.5 text-xs"
                       >
                         {item.isActive ? "Aktif" : "Nonaktif"}
                       </Badge>

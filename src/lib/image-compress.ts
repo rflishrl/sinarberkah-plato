@@ -1,11 +1,15 @@
 "use client";
 
+import {
+  FULL_MAX_BYTES,
+  MAX_IMAGE_PIXELS,
+  THUMB_MAX_BYTES,
+} from "@/lib/media-key";
+
 export const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 export const FULL_MAX_DIMENSION = 1600;
 export const THUMB_MAX_DIMENSION = 480;
-export const FULL_MAX_BYTES = 1_048_576; // 1 MB
-export const THUMB_MAX_BYTES = 262_144; // 256 KB
-export const MAX_IMAGE_PIXELS = 50_000_000;
+export { FULL_MAX_BYTES, THUMB_MAX_BYTES, MAX_IMAGE_PIXELS };
 
 const FULL_QUALITY_LADDER = [0.82, 0.72, 0.64, 0.56, 0.48] as const;
 const THUMB_QUALITY = 0.78;
@@ -98,7 +102,8 @@ function validateMagicBytes(bytes: Uint8Array, declaredType: string): void {
     throw new Error("Format foto harus JPG, PNG, atau WebP statis.");
   }
 
-  if (declaredType && declaredType.toLowerCase() !== detected) {
+  const normalizedDeclared = declaredType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normalizedDeclared && normalizedDeclared !== detected) {
     throw new Error("Isi file tidak cocok dengan format fotonya.");
   }
 
@@ -202,7 +207,8 @@ async function renderWebpBlob(
 }
 
 export async function compressImageToWebpPair(file: File): Promise<CompressedWebpPair> {
-  if (!ACCEPTED_TYPES.has(file.type)) {
+  const normalizedType = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normalizedType && !ACCEPTED_TYPES.has(normalizedType)) {
     throw new Error("Format foto harus JPG, PNG, atau WebP statis.");
   }
 

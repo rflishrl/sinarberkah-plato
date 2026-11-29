@@ -19,6 +19,9 @@ const CLOUDFLARE_SITEVERIFY_URL =
   "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const TIMEOUT_MS = 5000;
 const DUMMY_SECRET_KEY = "1x0000000000000000000000000000000AA";
+const IS_PRODUCTION =
+  process.env.VERCEL_ENV === "production" ||
+  (!process.env.VERCEL_ENV && process.env.NODE_ENV === "production");
 
 function getAllowedHostnames(secretKey: string): Set<string> {
   const raw = process.env.TURNSTILE_ALLOWED_HOSTNAMES ?? "";
@@ -31,7 +34,7 @@ function getAllowedHostnames(secretKey: string): Set<string> {
     return new Set();
   }
 
-  if (secretKey === DUMMY_SECRET_KEY && !hostnames.includes("example.com")) {
+  if (!IS_PRODUCTION && secretKey === DUMMY_SECRET_KEY && !hostnames.includes("example.com")) {
     hostnames.push("example.com");
   }
 
@@ -51,6 +54,11 @@ export async function verifyTurnstile(
   if (!secretKey) {
     console.error("[turnstile] TURNSTILE_SECRET_KEY belum dikonfigurasi.");
     return { success: false, reason: "missing_secret_key" };
+  }
+
+  if (IS_PRODUCTION && secretKey === DUMMY_SECRET_KEY) {
+    console.error("[turnstile] Dummy secret key tidak diizinkan di production.");
+    return { success: false, reason: "dummy_secret_not_allowed_in_production" };
   }
 
   const allowedHostnames = getAllowedHostnames(secretKey);
@@ -89,11 +97,11 @@ export async function verifyTurnstile(
       };
     }
 
-    if (expectedAction && data.action && data.action !== expectedAction) {
+    if (expectedAction && data.action !== expectedAction) {
       return { success: false, reason: "action_mismatch" };
     }
 
-    if (data.hostname && !allowedHostnames.has(data.hostname.toLowerCase())) {
+    if (!data.hostname || !allowedHostnames.has(data.hostname.toLowerCase())) {
       return { success: false, reason: "hostname_mismatch" };
     }
 

@@ -1,6 +1,6 @@
-import { desc, eq, lt, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 
-import { db } from "@/db";
+import { db, getNeonSql } from "@/db";
 import { galleryItems, mediaObjects, products } from "@/db/schema";
 import {
   getPublicMediaDomain,
@@ -9,7 +9,14 @@ import {
   isR2Configured,
 } from "@/lib/env";
 import { AppError } from "@/lib/errors";
-import { comparableMediaRef, deriveThumbKey, isValidMediaKey } from "@/lib/media-key";
+import {
+  comparableMediaRef,
+  deriveThumbKey,
+  FULL_MAX_BYTES,
+  isValidMediaKey,
+  MAX_IMAGE_PIXELS,
+  THUMB_MAX_BYTES,
+} from "@/lib/media-key";
 import {
   deleteR2Objects,
   getPublicMediaUrl,
@@ -20,9 +27,7 @@ import { purgeExpiredRateLimits } from "@/lib/rate-limit";
 import type { UploadFolder } from "@/lib/validations/upload";
 
 export const BYTES_PER_MIB = 1024 * 1024;
-export const FULL_MAX_BYTES = 1_048_576; // 1 MB (legacy FULL_MAX_BYTES)
-export const THUMB_MAX_BYTES = 262_144; // 256 KB
-export const MAX_IMAGE_PIXELS = 50_000_000;
+export { FULL_MAX_BYTES, THUMB_MAX_BYTES, MAX_IMAGE_PIXELS };
 export const MIN_ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
 
 export type MediaQuotaStatus = "normal" | "warning" | "critical";
@@ -168,32 +173,54 @@ export async function reserveMediaObject(input: {
   width: number;
   height: number;
 }): Promise<void> {
-  await db
-    .insert(mediaObjects)
-    .values({
-      key: input.key,
-      folder: input.folder,
-      sizeBytes: input.sizeBytes,
-      thumbSizeBytes: input.thumbSizeBytes,
-      contentType: "image/webp",
-      width: input.width,
-      height: input.height,
-    })
-    .onConflictDoUpdate({
-      target: mediaObjects.key,
-      set: {
-        folder: input.folder,
-        sizeBytes: input.sizeBytes,
-        thumbSizeBytes: input.thumbSizeBytes,
-        contentType: "image/webp",
-        width: input.width,
-        height: input.height,
-      },
-    });
+  const { quotaMb } = getR2QuotaConfig();
+  const quotaBytes = Math.trunc(quotaMb) * BYTES_PER_MIB;
+  const incomingBytes = Math.trunc(input.sizeBytes) + Math.trunc(input.thumbSizeBytes);
+  const neonSql = getNeonSql();
+
+  // Separate statements inside an HTTP transaction so statement 2 gets a fresh
+  // READ COMMITTED snapshot after pg_advisory_xact_lock is acquired.
+  const results = await neonSql.transaction((txn) => [
+    txn`SELECT pg_advisory_xact_lock(hashtext('sinarberkah_r2_quota'))`,
+    txn`
+      INSERT INTO media_objects (key, folder, size_bytes, thumb_size_bytes, content_type, width, height)
+      SELECT
+        ${input.key},
+        ${input.folder},
+        ${input.sizeBytes}::bigint,
+        ${input.thumbSizeBytes}::bigint,
+        'image/webp',
+        ${input.width}::integer,
+        ${input.height}::integer
+      FROM (
+        SELECT COALESCE(SUM(size_bytes + thumb_size_bytes), 0)::bigint AS used_bytes
+        FROM media_objects
+        WHERE key <> ${input.key}
+      ) AS current_usage
+      WHERE current_usage.used_bytes + ${incomingBytes}::bigint <= ${quotaBytes}::bigint
+      ON CONFLICT (key) DO UPDATE
+      SET
+        folder = EXCLUDED.folder,
+        size_bytes = EXCLUDED.size_bytes,
+        thumb_size_bytes = EXCLUDED.thumb_size_bytes,
+        content_type = 'image/webp',
+        width = EXCLUDED.width,
+        height = EXCLUDED.height
+      RETURNING key
+    `,
+  ]);
+
+  const insertedRows = results[1] ?? [];
+  if (insertedRows.length === 0) {
+    throw new AppError(
+      "PAYLOAD_TOO_LARGE",
+      "Kuota penyimpanan media R2 aplikasi penuh. Hapus media lama terlebih dahulu."
+    );
+  }
 }
 
-export async function getTrackedMediaSize(key: string): Promise<number> {
-  if (!isValidMediaKey(key)) return 0;
+export async function getTrackedMediaSize(key: string): Promise<number | null> {
+  if (!isValidMediaKey(key)) return null;
   const rows = await db
     .select({
       sizeBytes: mediaObjects.sizeBytes,
@@ -202,8 +229,19 @@ export async function getTrackedMediaSize(key: string): Promise<number> {
     .from(mediaObjects)
     .where(eq(mediaObjects.key, key))
     .limit(1);
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return null;
   return Number(rows[0].sizeBytes) + Number(rows[0].thumbSizeBytes);
+}
+
+export async function requireTrackedMediaSize(key: string): Promise<number> {
+  const size = await getTrackedMediaSize(key);
+  if (size === null) {
+    throw new AppError(
+      "VALIDATION",
+      "Foto belum terkonfirmasi di penyimpanan R2. Silakan unggah ulang."
+    );
+  }
+  return size;
 }
 
 export async function deleteStoredMedia(
@@ -214,26 +252,43 @@ export async function deleteStoredMedia(
   if (!r2Key) return;
 
   try {
-    if (isR2Configured()) {
-      const thumbKey = deriveThumbKey(r2Key);
-      const result = await deleteR2Objects([r2Key, thumbKey]);
-      for (const failure of result.failed) {
-        console.error("[r2] gagal menghapus objek:", failure);
-      }
+    const referencedKeys = await listReferencedMediaKeys();
+    if (referencedKeys.has(r2Key)) {
+      return;
     }
-    await db.delete(mediaObjects).where(eq(mediaObjects.key, r2Key));
+
+    if (!isR2Configured()) {
+      console.warn("[r2] R2 belum dikonfigurasi; entri media_objects dipertahankan:", {
+        key: r2Key,
+      });
+      return;
+    }
+
+    const thumbKey = deriveThumbKey(r2Key);
+    const result = await deleteR2Objects([r2Key, thumbKey]);
+    for (const failure of result.failed) {
+      console.error("[r2] gagal menghapus objek:", failure);
+    }
+
+    const deletedSet = new Set(result.deleted);
+    if (deletedSet.has(r2Key) && deletedSet.has(thumbKey)) {
+      await db.delete(mediaObjects).where(eq(mediaObjects.key, r2Key));
+    }
   } catch (error) {
     console.error("[r2] gagal menghapus media lama:", { key: r2Key, error });
   }
 }
 
 const INLINE_R2_KEY_RE =
-  /\b(?:dev\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-thumb)?\.webp\b/gi;
+  /(?:^|[^a-z0-9_-])((?:dev\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-thumb)?\.webp)(?=$|[^a-z0-9_-])/gi;
 
 function collectInlineMediaRefs(text: unknown, out: Set<string>): void {
   if (typeof text !== "string" || !text) return;
   for (const match of text.matchAll(INLINE_R2_KEY_RE)) {
-    out.add(match[0].replace(/-thumb\.webp$/, ".webp"));
+    const key = match[1];
+    if (key) {
+      out.add(key.toLowerCase().replace(/-thumb\.webp$/, ".webp"));
+    }
   }
 }
 
@@ -280,13 +335,14 @@ export async function listReferencedMediaKeys(): Promise<Set<string>> {
 export async function getMediaStorageSummary(params?: {
   page?: number;
   limit?: number;
+  includeItems?: boolean;
 }): Promise<MediaStorageSummaryDto> {
-  const page = Math.max(1, params?.page ?? 1);
+  const requestedPage = Math.max(1, params?.page ?? 1);
   const limit = Math.min(50, Math.max(1, params?.limit ?? 10));
-  const offset = (page - 1) * limit;
+  const includeItems = params?.includeItems !== false;
 
   const { quotaMb, maxUploadMb } = getR2QuotaConfig();
-  const [usageSummary, entries, pageRows, referencedKeys] = await Promise.all([
+  const [usageSummary, entries, referencedKeys] = await Promise.all([
     getMediaUsageSummary(),
     db
       .select({
@@ -295,14 +351,22 @@ export async function getMediaStorageSummary(params?: {
       })
       .from(mediaObjects)
       .orderBy(desc(mediaObjects.createdAt)),
-    db
-      .select()
-      .from(mediaObjects)
-      .orderBy(desc(mediaObjects.createdAt))
-      .limit(limit)
-      .offset(offset),
     listReferencedMediaKeys(),
   ]);
+
+  const totalPages = Math.max(1, Math.ceil(usageSummary.totalCount / limit));
+  const page = Math.min(requestedPage, totalPages);
+  const offset = (page - 1) * limit;
+
+  const pageRows =
+    includeItems && usageSummary.totalCount > 0
+      ? await db
+          .select()
+          .from(mediaObjects)
+          .orderBy(desc(mediaObjects.createdAt))
+          .limit(limit)
+          .offset(offset)
+      : [];
 
   const cutoffMs = Date.now() - MIN_ORPHAN_AGE_MS;
   let activeCount = 0;
@@ -389,7 +453,7 @@ export async function getMediaStorageSummary(params?: {
       page,
       limit,
       total: usageSummary.totalCount,
-      totalPages: Math.max(1, Math.ceil(usageSummary.totalCount / limit)),
+      totalPages,
     },
   };
 }
@@ -415,18 +479,21 @@ export async function runOrphanMediaCleanup(): Promise<MediaCleanupResult> {
     };
   }
 
-  const candidates = await db
+  const oldCandidates = await db
     .select()
     .from(mediaObjects)
     .where(lt(mediaObjects.createdAt, olderThan))
-    .limit(500);
+    .orderBy(asc(mediaObjects.createdAt), asc(mediaObjects.key));
 
-  const orphans = candidates.filter((row) => !referencedKeys.has(row.key));
+  const orphans = oldCandidates
+    .filter((row) => !referencedKeys.has(row.key))
+    .slice(0, 500);
+
   if (orphans.length === 0) {
     return {
-      scanned: candidates.length,
+      scanned: 0,
       deleted: 0,
-      r2: { scanned: candidates.length, deleted: 0 },
+      r2: { scanned: 0, deleted: 0 },
       purgedRateLimits,
     };
   }
@@ -437,6 +504,9 @@ export async function runOrphanMediaCleanup(): Promise<MediaCleanupResult> {
   }
 
   const deleteResult = await deleteR2Objects(keysToDelete);
+  for (const failure of deleteResult.failed) {
+    console.error("[cleanup] gagal menghapus objek R2:", failure);
+  }
   const deletedSet = new Set(deleteResult.deleted);
   const removedKeys = orphans
     .filter(
@@ -445,16 +515,14 @@ export async function runOrphanMediaCleanup(): Promise<MediaCleanupResult> {
     )
     .map((orphan) => orphan.key);
 
-  let dbDeleted = 0;
-  for (const key of removedKeys) {
-    await db.delete(mediaObjects).where(eq(mediaObjects.key, key));
-    dbDeleted += 1;
+  if (removedKeys.length > 0) {
+    await db.delete(mediaObjects).where(inArray(mediaObjects.key, removedKeys));
   }
 
   return {
-    scanned: candidates.length,
-    deleted: dbDeleted,
-    r2: { scanned: candidates.length, deleted: dbDeleted },
+    scanned: orphans.length,
+    deleted: removedKeys.length,
+    r2: { scanned: orphans.length, deleted: removedKeys.length },
     purgedRateLimits,
   };
 }

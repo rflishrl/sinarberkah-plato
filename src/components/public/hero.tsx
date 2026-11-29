@@ -15,6 +15,7 @@ const ghostText =
 
 export function Hero({ slides }: { slides: HeroSlide[] }) {
   const [index, setIndex] = useState(0);
+  const [announcement, setAnnouncement] = useState("");
   const total = slides.length;
   const slide = slides[index];
 
@@ -24,7 +25,12 @@ export function Hero({ slides }: { slides: HeroSlide[] }) {
 
   function go(step: number) {
     if (total === 0) return;
-    setIndex((prev) => (prev + step + total) % total);
+    const next = (index + step + total) % total;
+    setIndex(next);
+    const nextSlide = slides[next];
+    if (nextSlide) {
+      setAnnouncement(`Slide ${next + 1} dari ${total}: ${nextSlide.title}`);
+    }
   }
 
   return (
@@ -56,49 +62,65 @@ export function Hero({ slides }: { slides: HeroSlide[] }) {
           {number}
         </span>
 
-        <div
-          key={slide.id}
-          role="group"
-          aria-roledescription="slide"
-          aria-label={`${index + 1} dari ${total}`}
-          aria-live="polite"
-          className="relative z-10 animate-fade-in px-5 pt-12 sm:px-8 lg:absolute lg:top-[176px] lg:left-[22.11%] lg:w-[34.06%] lg:px-0 lg:pt-0"
-        >
-          <h1 className="font-heading text-4xl leading-[1.25] font-extrabold text-balance text-ink sm:text-5xl lg:text-[clamp(2.25rem,3.75vw,3rem)]">
-            {slide.title}
-          </h1>
-          <p className="mt-[17px] text-base leading-[22px] font-medium text-pretty text-ink-muted">
-            {slide.description}
-          </p>
-          <ButtonLink href={slide.ctaHref} className="mt-8 lg:mt-12">
-            {slide.ctaLabel}
-          </ButtonLink>
-        </div>
+        {slides.map((item, i) => {
+          const isCurrent = i === index;
+          const HeadingTag = isCurrent ? "h1" : "p";
+          return (
+            <div
+              key={item.id}
+              role="group"
+              aria-roledescription="slide"
+              aria-label={`${i + 1} dari ${total}`}
+              hidden={!isCurrent}
+              className="relative z-10 animate-fade-in px-5 pt-12 sm:px-8 lg:absolute lg:top-[176px] lg:left-[22.11%] lg:w-[34.06%] lg:px-0 lg:pt-0"
+            >
+              <HeadingTag className="font-heading text-4xl leading-[1.25] font-extrabold text-balance text-ink sm:text-5xl lg:text-[clamp(2.25rem,3.75vw,3rem)]">
+                {item.title}
+              </HeadingTag>
+              <p className="mt-[17px] text-base leading-[22px] font-medium text-pretty text-ink-muted">
+                {item.description}
+              </p>
+              <ButtonLink href={item.ctaHref} className="mt-8 lg:mt-12">
+                {item.ctaLabel}
+              </ButtonLink>
+            </div>
+          );
+        })}
 
         <div className="relative mx-5 mt-12 mb-7 sm:mx-8 lg:absolute lg:top-[112px] lg:left-[50.78%] lg:m-0 lg:w-[44.84%]">
-          <div
-            key={slide.id}
-            className="relative aspect-[574/385] w-full animate-fade-in overflow-hidden bg-line"
-          >
-            <MediaImage
-              fill
-              src={slide.image.src}
-              variant="full"
-              alt={slide.image.alt}
-              width={1148}
-              height={770}
-              sizes="(min-width: 1280px) 574px, (min-width: 1024px) 45vw, 100vw"
-              priority={index === 0 ? "high" : "low"}
-              className="object-cover grayscale"
-            />
+          <div className="relative grid aspect-[574/385] w-full overflow-hidden bg-line">
+            {slides.map((item, i) => {
+              const isCurrent = i === index;
+              return (
+                <div
+                  key={item.id}
+                  aria-hidden={!isCurrent}
+                  className={cn(
+                    "relative col-start-1 row-start-1 size-full transition-opacity duration-300 motion-reduce:transition-none",
+                    isCurrent ? "z-10 opacity-100" : "pointer-events-none z-0 opacity-0"
+                  )}
+                >
+                  <MediaImage
+                    fill
+                    src={item.image.src}
+                    variant="full"
+                    alt={isCurrent ? item.image.alt : ""}
+                    width={1148}
+                    height={770}
+                    priority={i === 0 ? "high" : "low"}
+                    className="object-cover grayscale"
+                  />
+                </div>
+              );
+            })}
           </div>
 
-          <div className="absolute right-0 -bottom-7 flex gap-0.5 lg:top-[calc(100%-24px)] lg:bottom-auto">
+          <div className="absolute right-0 -bottom-7 z-20 flex gap-0.5 lg:top-[calc(100%-24px)] lg:bottom-auto">
             <button
               type="button"
               onClick={() => go(-1)}
               aria-label="Slide sebelumnya"
-              className={cn(arrowBase, "bg-ink/55 hover:bg-ink/80")}
+              className={cn(arrowBase, "bg-ink/80 hover:bg-ink")}
             >
               <BrandIcon name="arrow-back" size={20} />
             </button>
@@ -112,6 +134,10 @@ export function Hero({ slides }: { slides: HeroSlide[] }) {
             </button>
           </div>
         </div>
+
+        <p className="sr-only" role="status" aria-live="polite">
+          {announcement}
+        </p>
       </div>
     </section>
   );

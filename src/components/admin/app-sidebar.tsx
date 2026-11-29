@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { logoutAdminAction } from "@/actions/auth";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -37,6 +36,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar";
 
 const NAV_ITEMS = [
@@ -54,6 +54,7 @@ export function AppSidebar({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { setOpenMobile } = useSidebar();
   const [loggingOut, setLoggingOut] = useState(false);
 
   const initials = (user.name || user.email || "AD")
@@ -71,15 +72,27 @@ export function AppSidebar({
   async function handleLogout() {
     if (loggingOut) return;
     setLoggingOut(true);
-    const result = await logoutAdminAction();
-    if (!result.ok) {
+    try {
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const result = (await res.json().catch(() => ({ ok: res.ok }))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !result.ok) {
+        setLoggingOut(false);
+        toast.error(result.error ?? "Gagal keluar dari sesi.");
+        return;
+      }
+      toast.success("Anda telah keluar.");
+      router.replace("/login");
+      router.refresh();
+    } catch {
       setLoggingOut(false);
-      toast.error(result.error ?? "Gagal keluar dari sesi.");
-      return;
+      toast.error("Gagal keluar dari sesi.");
     }
-    toast.success("Anda telah keluar.");
-    router.replace("/login");
-    router.refresh();
   }
 
   return (
@@ -88,7 +101,7 @@ export function AppSidebar({
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild>
-              <Link href="/admin">
+              <Link href="/admin" onClick={() => setOpenMobile(false)}>
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand font-heading text-sm font-extrabold text-white">
                   SB
                 </div>
@@ -121,7 +134,7 @@ export function AppSidebar({
                       isActive={active}
                       tooltip={item.label}
                     >
-                      <Link href={item.href}>
+                      <Link href={item.href} onClick={() => setOpenMobile(false)}>
                         <Icon className="size-4" aria-hidden="true" />
                         <span>{item.label}</span>
                       </Link>
@@ -144,7 +157,7 @@ export function AppSidebar({
                   className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                 >
                   <Avatar className="size-8 rounded-lg">
-                    <AvatarFallback className="rounded-lg bg-brand/15 text-xs font-bold text-brand">
+                    <AvatarFallback className="rounded-lg bg-brand/15 text-xs font-bold text-brand-ink">
                       {initials || "AD"}
                     </AvatarFallback>
                   </Avatar>

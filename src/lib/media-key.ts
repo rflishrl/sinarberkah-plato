@@ -7,6 +7,9 @@ const CANONICAL_OBJECT_KEY_RE = new RegExp(
 );
 
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+export const FULL_MAX_BYTES = 1_048_576; // 1 MB
+export const THUMB_MAX_BYTES = 262_144; // 256 KB
+export const MAX_IMAGE_PIXELS = 50_000_000;
 
 export function isLegacyMediaUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);

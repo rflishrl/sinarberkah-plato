@@ -3,29 +3,24 @@ import type { Metadata } from "next";
 import { EmptyState } from "@/components/public/empty-state";
 import { MediaImage } from "@/components/public/media-image";
 import { PageHeader } from "@/components/public/page-header";
-import { absoluteUrl, siteConfig } from "@/lib/data/site";
+import { buildPublicPageMetadata } from "@/lib/data/site";
 import { listPublicGallery } from "@/lib/queries";
 
 export const revalidate = 3600;
+const IS_BUILD_PHASE = process.env.NEXT_PHASE === "phase-production-build";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPublicPageMetadata({
   title: "Galeri Pola",
   description:
     "Koleksi pola ornamen Sinar Berkah. Tersedia pola jadi maupun pola custom sesuai kebutuhan Anda.",
-  alternates: {
-    canonical: `${siteConfig.url}/gallery`,
+  path: "/gallery",
+  image: {
+    path: "/images/pattern-gallery.png",
+    width: 1116,
+    height: 446,
+    alt: "Lima contoh pola ornamen Sinar Berkah",
   },
-  openGraph: {
-    images: [
-      {
-        url: absoluteUrl("/images/pattern-gallery.png"),
-        width: 1116,
-        height: 446,
-        alt: "Lima contoh pola ornamen Sinar Berkah",
-      },
-    ],
-  },
-};
+});
 
 export default async function GalleryPage() {
   let items: Awaited<ReturnType<typeof listPublicGallery>>["items"] = [];
@@ -34,6 +29,7 @@ export default async function GalleryPage() {
     items = res.items;
   } catch (error) {
     console.error("[gallery] gagal memuat galeri pola:", error);
+    if (!IS_BUILD_PHASE) throw error;
   }
 
   return (
@@ -59,7 +55,6 @@ export default async function GalleryPage() {
                       alt={item.title}
                       width={480}
                       height={640}
-                      sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
                       className="object-contain"
                     />
                   </div>

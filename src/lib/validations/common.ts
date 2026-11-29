@@ -10,7 +10,13 @@ export const mediaImageUrl = z
     message: "Foto harus diunggah lewat tombol Pilih foto.",
   });
 
-export const optionalMediaImageUrl = z.union([z.literal(""), mediaImageUrl]);
+export const optionalMediaImageUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine((value) => value === "" || isAcceptedMediaInput(value), {
+    message: "Foto harus diunggah lewat tombol Pilih foto.",
+  });
 
 export const requiredText = (label: string, max: number) =>
   z

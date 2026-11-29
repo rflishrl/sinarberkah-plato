@@ -10,7 +10,7 @@ import { AppError, notFoundError, toSafeErrorMessage } from "@/lib/errors";
 import { isUuid } from "@/lib/format";
 import { comparableMediaRef } from "@/lib/media-key";
 import { normalizeMediaInputForStorage } from "@/lib/r2";
-import { deleteStoredMedia, getTrackedMediaSize } from "@/lib/r2-limiter";
+import { deleteStoredMedia, requireTrackedMediaSize } from "@/lib/r2-limiter";
 import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import {
   productCreateSchema,
@@ -48,7 +48,7 @@ export async function createProductAction(
     const normalizedKey = parsed.data.imageUrl
       ? normalizeMediaInputForStorage(parsed.data.imageUrl)
       : "";
-    const imageSize = normalizedKey ? await getTrackedMediaSize(normalizedKey) : 0;
+    const imageSize = normalizedKey ? await requireTrackedMediaSize(normalizedKey) : 0;
 
     const inserted = await db
       .insert(products)
@@ -103,18 +103,24 @@ export async function updateProductAction(
     if (!existing) throw notFoundError("Produk");
 
     const previousImageRef = existing.imageKey || existing.imageUrl;
-    const nextImageKey =
-      parsed.data.imageUrl !== undefined
-        ? parsed.data.imageUrl
-          ? normalizeMediaInputForStorage(parsed.data.imageUrl)
-          : ""
-        : previousImageRef;
-    const nextImageSize =
-      parsed.data.imageUrl !== undefined
-        ? nextImageKey
-          ? await getTrackedMediaSize(nextImageKey)
-          : 0
-        : Number(existing.imageSize ?? 0);
+    const isImageUpdated = parsed.data.imageUrl !== undefined;
+    const nextImageKey = isImageUpdated
+      ? parsed.data.imageUrl
+        ? normalizeMediaInputForStorage(parsed.data.imageUrl)
+        : ""
+      : "";
+    const nextImageUrl = isImageUpdated ? nextImageKey : existing.imageUrl;
+    const nextImageKeyColumn = isImageUpdated ? nextImageKey : existing.imageKey;
+    const imageChanged =
+      isImageUpdated &&
+      comparableMediaRef(previousImageRef) !== comparableMediaRef(nextImageKey);
+    const nextImageSize = isImageUpdated
+      ? nextImageKey
+        ? imageChanged
+          ? await requireTrackedMediaSize(nextImageKey)
+          : Number(existing.imageSize ?? 0)
+        : 0
+      : Number(existing.imageSize ?? 0);
 
     await db
       .update(products)
@@ -123,18 +129,15 @@ export async function updateProductAction(
         category: parsed.data.category ?? existing.category,
         description: parsed.data.description ?? existing.description,
         price: parsed.data.price ?? existing.price,
-        imageUrl: nextImageKey,
-        imageKey: nextImageKey,
+        imageUrl: nextImageUrl,
+        imageKey: nextImageKeyColumn,
         imageSize: nextImageSize,
         isActive: parsed.data.isActive ?? existing.isActive,
         updatedAt: new Date(),
       })
       .where(eq(products.id, id));
 
-    if (
-      previousImageRef &&
-      comparableMediaRef(previousImageRef) !== comparableMediaRef(nextImageKey)
-    ) {
+    if (previousImageRef && imageChanged) {
       await deleteStoredMedia(previousImageRef);
     }
 

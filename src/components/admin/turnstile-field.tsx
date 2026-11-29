@@ -27,8 +27,8 @@ const TURNSTILE_SCRIPT_SRC =
   "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
 const SITE_KEY =
-  process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ||
-  "1x00000000000000000000AA";
+  process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ||
+  (process.env.NODE_ENV !== "production" ? "1x00000000000000000000AA" : "");
 
 export function TurnstileField({
   action = "login",
@@ -43,13 +43,14 @@ export function TurnstileField({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
   const callbackRef = useRef(onTokenChange);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(!SITE_KEY);
 
   useEffect(() => {
     callbackRef.current = onTokenChange;
   }, [onTokenChange]);
 
   useEffect(() => {
+    if (!SITE_KEY) return;
     const theme: "light" | "dark" = resolvedTheme === "dark" ? "dark" : "light";
 
     function renderWidget() {
@@ -72,6 +73,7 @@ export function TurnstileField({
         if (widgetIdRef.current !== null && window.turnstile) {
           window.turnstile.remove(widgetIdRef.current);
           widgetIdRef.current = null;
+          callbackRef.current(null);
         }
       };
     }
@@ -80,7 +82,10 @@ export function TurnstileField({
       `script[src="${TURNSTILE_SCRIPT_SRC}"]`
     );
     const onLoad = () => renderWidget();
-    const onError = () => setLoadFailed(true);
+    const onError = () => {
+      script?.remove();
+      setLoadFailed(true);
+    };
 
     if (!script) {
       script = document.createElement("script");
@@ -98,6 +103,7 @@ export function TurnstileField({
       if (widgetIdRef.current !== null && window.turnstile) {
         window.turnstile.remove(widgetIdRef.current);
         widgetIdRef.current = null;
+        callbackRef.current(null);
       }
     };
   }, [action, resolvedTheme]);

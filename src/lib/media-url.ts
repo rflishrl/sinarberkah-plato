@@ -43,7 +43,7 @@ export function isAllowedMediaUrl(src: string, explicitDomain?: string): boolean
   if (!value) return false;
 
   if (value.startsWith("/")) {
-    return !value.startsWith("//");
+    return !value.startsWith("//") && !value.startsWith("/\\");
   }
 
   let parsed: URL;

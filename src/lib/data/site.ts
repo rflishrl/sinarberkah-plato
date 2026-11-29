@@ -1,12 +1,37 @@
-const SITE_URL = (
-  process.env.NEXT_PUBLIC_SITE_URL ||
-  process.env.PUBLIC_SITE_URL ||
-  process.env.BETTER_AUTH_URL ||
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : "") ||
-  "http://localhost:3000"
-).replace(/\/$/, "");
+import type { Metadata } from "next";
+
+function resolveSiteUrl(): string {
+  const raw = (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.PUBLIC_SITE_URL ||
+    process.env.BETTER_AUTH_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "") ||
+    "http://localhost:3000"
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  const withProtocol = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    return new URL(withProtocol).origin;
+  } catch {
+    return "http://localhost:3000";
+  }
+}
+
+const SITE_URL = resolveSiteUrl();
+
+if (
+  SITE_URL === "http://localhost:3000" &&
+  process.env.NODE_ENV === "production" &&
+  process.env.NEXT_PHASE !== "phase-production-build"
+) {
+  console.warn(
+    "[seo] NEXT_PUBLIC_SITE_URL belum dikonfigurasi; sitemap/canonical memakai fallback localhost."
+  );
+}
 
 export interface NavLink {
   label: string;
@@ -69,5 +94,58 @@ export const footerLinks: NavLink[] = [
 
 export function absoluteUrl(src: string): string {
   if (/^https?:\/\//i.test(src)) return src;
-  return new URL(src, siteConfig.url).toString();
+  try {
+    return new URL(src, siteConfig.url).toString();
+  } catch {
+    return src;
+  }
+}
+
+export function buildPublicPageMetadata(input: {
+  title: string;
+  description: string;
+  path: string;
+  image?: {
+    path: string;
+    width: number;
+    height: number;
+    alt: string;
+  };
+}): Metadata {
+  const canonicalUrl = `${siteConfig.url}${input.path}`;
+  const fullTitle = `${input.title} | ${siteConfig.name}`;
+  const imagePath = input.image?.path ?? "/images/hero-1.png";
+  const imageUrl = absoluteUrl(imagePath);
+
+  return {
+    title: input.title,
+    description: input.description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
+    openGraph: {
+      type: "website",
+      locale: siteConfig.locale,
+      siteName: siteConfig.name,
+      url: canonicalUrl,
+      title: fullTitle,
+      description: input.description,
+      images: [
+        {
+          url: imageUrl,
+          width: input.image?.width ?? 1148,
+          height: input.image?.height ?? 770,
+          alt:
+            input.image?.alt ??
+            "Pekerja bengkel Sinar Berkah memotong plat besi",
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: fullTitle,
+      description: input.description,
+      images: [imageUrl],
+    },
+  };
 }

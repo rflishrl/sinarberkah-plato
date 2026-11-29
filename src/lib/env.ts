@@ -17,10 +17,16 @@ const optionalHttpsUrl = z
     "harus diawali http:// atau https://"
   );
 
-function optionalPositiveNumber(defaultValue: number, max?: number) {
+function optionalPositiveNumber(
+  defaultValue: number,
+  options?: { max?: number; integer?: boolean }
+) {
   let schema = z.coerce.number().finite().positive();
-  if (max !== undefined) {
-    schema = schema.max(max);
+  if (options?.integer) {
+    schema = schema.int();
+  }
+  if (options?.max !== undefined) {
+    schema = schema.max(options.max);
   }
   return z.preprocess(
     (value) =>
@@ -39,8 +45,9 @@ const r2EnvSchema = z.object({
   R2_BUCKET_NAME: requiredTrimmedString,
   NEXT_PUBLIC_R2_PUBLIC_URL: optionalHttpsUrl,
   R2_PUBLIC_DOMAIN: optionalHttpsUrl,
-  R2_APP_QUOTA_MB: optionalPositiveNumber(2560),
-  MAX_UPLOAD_MB: optionalPositiveNumber(4, 4),
+  PUBLIC_MEDIA_PUBLIC_DOMAIN: optionalHttpsUrl,
+  R2_APP_QUOTA_MB: optionalPositiveNumber(2560, { integer: true }),
+  MAX_UPLOAD_MB: optionalPositiveNumber(4, { max: 4 }),
 });
 
 export interface R2ServerConfig {
@@ -72,8 +79,12 @@ export function getPublicMediaDomain(): string {
 }
 
 export function getR2QuotaConfig(): { quotaMb: number; maxUploadMb: number } {
-  const quotaParsed = optionalPositiveNumber(2560).safeParse(process.env.R2_APP_QUOTA_MB);
-  const maxParsed = optionalPositiveNumber(4, 4).safeParse(process.env.MAX_UPLOAD_MB);
+  const quotaParsed = optionalPositiveNumber(2560, { integer: true }).safeParse(
+    process.env.R2_APP_QUOTA_MB
+  );
+  const maxParsed = optionalPositiveNumber(4, { max: 4 }).safeParse(
+    process.env.MAX_UPLOAD_MB
+  );
   return {
     quotaMb: quotaParsed.success ? quotaParsed.data : 2560,
     maxUploadMb: maxParsed.success ? maxParsed.data : 4,
@@ -111,7 +122,10 @@ export function getR2ServerConfig(): R2ServerConfig {
     );
   }
 
-  const publicDomain = data.NEXT_PUBLIC_R2_PUBLIC_URL || data.R2_PUBLIC_DOMAIN;
+  const publicDomain =
+    data.NEXT_PUBLIC_R2_PUBLIC_URL ||
+    data.R2_PUBLIC_DOMAIN ||
+    data.PUBLIC_MEDIA_PUBLIC_DOMAIN;
   if (!publicDomain || !publicDomain.startsWith("https://")) {
     throw new ConfigError(
       "NEXT_PUBLIC_R2_PUBLIC_URL (atau R2_PUBLIC_DOMAIN) wajib memakai https://."
@@ -134,6 +148,14 @@ export function getAllowedOrigins(): string[] {
   if (!raw) return [];
   return raw
     .split(",")
-    .map((origin) => origin.trim())
+    .map((origin) => {
+      const trimmed = origin.trim().replace(/\/+$/, "");
+      if (!trimmed) return "";
+      try {
+        return new URL(trimmed).origin;
+      } catch {
+        return trimmed;
+      }
+    })
     .filter(Boolean);
 }

@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
+  TableCaption,
   TableCell,
   TableHead,
   TableHeader,
@@ -27,6 +28,7 @@ import {
 interface DataTableProps<TData extends RowData> {
   columns: LegacyColumnDef<TData, unknown>[];
   data: TData[];
+  caption?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
   toolbarExtra?: ReactNode;
@@ -36,6 +38,7 @@ interface DataTableProps<TData extends RowData> {
 export function DataTable<TData extends RowData>({
   columns,
   data,
+  caption = "Tabel data admin",
   searchPlaceholder = "Cari data...",
   emptyMessage = "Belum ada data.",
   toolbarExtra,
@@ -45,13 +48,19 @@ export function DataTable<TData extends RowData>({
   const [globalFilter, setGlobalFilter] = useState("");
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize });
 
+  const maxPageIndex = Math.max(0, Math.ceil(data.length / pagination.pageSize) - 1);
+  const clampedPagination =
+    pagination.pageIndex > maxPageIndex
+      ? { ...pagination, pageIndex: maxPageIndex }
+      : pagination;
+
   const table = useLegacyTable({
     data,
     columns,
     state: {
       sorting,
       globalFilter,
-      pagination,
+      pagination: clampedPagination,
     },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
@@ -86,7 +95,7 @@ export function DataTable<TData extends RowData>({
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            className="h-10 pl-9"
+            className="pl-9"
           />
         </search>
         {toolbarExtra ? (
@@ -94,62 +103,74 @@ export function DataTable<TData extends RowData>({
         ) : null}
       </div>
 
-      <div className="overflow-x-auto rounded-lg border bg-card">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder ? null : header.column.getCanSort() ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="-ml-3 h-8 font-medium"
-                        onClick={header.column.getToggleSortingHandler()}
-                      >
-                        {flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                        <ArrowUpDown className="ml-1.5 size-3.5" aria-hidden="true" />
-                      </Button>
-                    ) : (
-                      flexRender(
+      <Table
+        responsive
+        containerClassName="rounded-lg border bg-card"
+        containerLabel={caption}
+      >
+        <TableCaption className="sr-only">{caption}</TableCaption>
+        <TableHeader>
+          {table.getHeaderGroups().map((headerGroup) => (
+            <TableRow key={headerGroup.id}>
+              {headerGroup.headers.map((header) => (
+                <TableHead key={header.id}>
+                  {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="-ml-3 min-h-9 font-medium"
+                      onClick={header.column.getToggleSortingHandler()}
+                    >
+                      {flexRender(
                         header.column.columnDef.header,
                         header.getContext()
-                      )
-                    )}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className="h-28 text-center text-sm text-muted-foreground"
-                >
-                  {emptyMessage}
-                </TableCell>
-              </TableRow>
-            ) : (
-              rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
+                      )}
+                      <ArrowUpDown className="ml-1.5 size-3.5" aria-hidden="true" />
+                    </Button>
+                  ) : (
+                    flexRender(
+                      header.column.columnDef.header,
+                      header.getContext()
+                    )
+                  )}
+                </TableHead>
+              ))}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody>
+          {rows.length === 0 ? (
+            <TableRow>
+              <TableCell
+                colSpan={columns.length}
+                className="h-28 text-center text-sm text-muted-foreground"
+              >
+                {emptyMessage}
+              </TableCell>
+            </TableRow>
+          ) : (
+            rows.map((row) => (
+              <TableRow key={row.id}>
+                {row.getVisibleCells().map((cell) => {
+                  const rawHeader = cell.column.columnDef.header;
+                  const cellLabel =
+                    typeof rawHeader === "string"
+                      ? rawHeader
+                      : cell.column.id === "actions"
+                        ? "Aksi"
+                        : undefined;
+                  return (
+                    <TableCell key={cell.id} data-label={cellLabel}>
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+                  );
+                })}
+              </TableRow>
+            ))
+          )}
+        </TableBody>
+      </Table>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
         <p className="tabular-nums">

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -10,36 +11,57 @@ export interface RateLimitRule {
 }
 
 const PREFIX = "rl:sinarberkah";
+const MAX_KEY_LENGTH = 240;
+const IP_TOKEN_RE = /^[0-9a-fA-F:.]{1,45}$/;
 
 export const RATE_LIMITS = {
-  publicRead: { name: "public-read", limit: 120, windowSeconds: 60 },
-  health: { name: "health", limit: 30, windowSeconds: 60 },
+  publicRead: { name: `${PREFIX}:public-read`, limit: 120, windowSeconds: 60 },
+  health: { name: `${PREFIX}:health`, limit: 30, windowSeconds: 60 },
+  cspReport: { name: `${PREFIX}:csp-report`, limit: 60, windowSeconds: 60 },
   login: { name: `${PREFIX}:login`, limit: 5, windowSeconds: 15 * 60 },
   upload: { name: `${PREFIX}:upload`, limit: 20, windowSeconds: 60 },
   adminMutation: { name: `${PREFIX}:admin-mutation`, limit: 60, windowSeconds: 60 },
 } satisfies Record<string, RateLimitRule>;
 
+function normalizeIpCandidate(raw: string | null | undefined): string | null {
+  const token = raw?.trim();
+  if (!token || !IP_TOKEN_RE.test(token)) return null;
+  return token.toLowerCase();
+}
+
 export function getClientIpFromHeaders(headersList: Headers): string {
-  return (
-    headersList.get("x-real-ip")?.trim() ||
-    headersList.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    "unknown"
+  const realIp = normalizeIpCandidate(headersList.get("x-real-ip"));
+  if (realIp) return realIp;
+
+  const forwardedFirst = normalizeIpCandidate(
+    headersList.get("x-forwarded-for")?.split(",")[0]
   );
+  if (forwardedFirst) return forwardedFirst;
+
+  return "unknown";
 }
 
 export function getClientIp(request: Request): string {
   return getClientIpFromHeaders(request.headers);
 }
 
+function buildRateLimitKey(rule: RateLimitRule, identifier: string): string {
+  const raw = `${rule.name}:${identifier}`;
+  if (raw.length <= MAX_KEY_LENGTH) return raw;
+  const digest = createHash("sha256").update(identifier).digest("hex");
+  return `${rule.name}:h:${digest}`;
+}
+
 export async function consumeRateLimit(
   rule: RateLimitRule,
-  identifier: string
+  identifier: string,
+  options?: { failClosed?: boolean }
 ): Promise<void> {
-  const key = `${rule.name}:${identifier}`;
+  const key = buildRateLimitKey(rule, identifier);
   try {
     const result = await db.execute(sql`
       INSERT INTO rate_limits (key, count, reset_at)
-      VALUES (${key}, 1, NOW() + (${rule.windowSeconds} || ' seconds')::interval)
+      VALUES (${key}, 1, NOW() + make_interval(secs => ${rule.windowSeconds}::int))
       ON CONFLICT (key) DO UPDATE
       SET
         count = CASE
@@ -47,7 +69,7 @@ export async function consumeRateLimit(
           ELSE rate_limits.count + 1
         END,
         reset_at = CASE
-          WHEN rate_limits.reset_at <= NOW() THEN NOW() + (${rule.windowSeconds} || ' seconds')::interval
+          WHEN rate_limits.reset_at <= NOW() THEN NOW() + make_interval(secs => ${rule.windowSeconds}::int)
           ELSE rate_limits.reset_at
         END
       RETURNING count, GREATEST(1, EXTRACT(EPOCH FROM (reset_at - NOW()))::int) AS retry_after_seconds
@@ -71,10 +93,16 @@ export async function consumeRateLimit(
     }
   } catch (error) {
     if (error instanceof AppError) throw error;
-    console.warn("[rate-limit] pengecekan dilewati karena database tidak dapat dijangkau:", {
+    console.warn("[rate-limit] pengecekan gagal karena error database:", {
       key,
       error,
     });
+    if (options?.failClosed) {
+      throw new AppError(
+        "UNAVAILABLE",
+        "Layanan pembatasan akses sedang bermasalah. Coba lagi sebentar."
+      );
+    }
   }
 }
 
@@ -82,7 +110,7 @@ export async function resetRateLimit(
   rule: RateLimitRule,
   identifier: string
 ): Promise<void> {
-  const key = `${rule.name}:${identifier}`;
+  const key = buildRateLimitKey(rule, identifier);
   try {
     await db.execute(sql`DELETE FROM rate_limits WHERE key = ${key}`);
   } catch (error) {

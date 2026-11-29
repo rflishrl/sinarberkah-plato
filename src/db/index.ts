@@ -1,10 +1,11 @@
-import { neon } from "@neondatabase/serverless";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
 
 import * as schema from "./schema";
 
 export type AppDb = NeonHttpDatabase<typeof schema>;
 
+let cachedSql: NeonQueryFunction<false, false> | undefined;
 let cachedDb: AppDb | undefined;
 
 function resolveDatabaseUrl(): string {
@@ -20,10 +21,16 @@ function resolveDatabaseUrl(): string {
   return url;
 }
 
-export function getDb(): AppDb {
+export function getNeonSql(): NeonQueryFunction<false, false> {
+  if (!cachedSql) {
+    cachedSql = neon(resolveDatabaseUrl());
+  }
+  return cachedSql;
+}
+
+function getDb(): AppDb {
   if (!cachedDb) {
-    const client = neon(resolveDatabaseUrl());
-    cachedDb = drizzle({ client, schema });
+    cachedDb = drizzle({ client: getNeonSql(), schema });
   }
   return cachedDb;
 }
